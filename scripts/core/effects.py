@@ -304,7 +304,7 @@ def fx_glitch(frames: List[Image.Image], ctx: EffectContext) -> List[Image.Image
     seed = int(ctx.params.get("seed", 77))
     rng = np.random.default_rng(seed)
 
-    h, w = ctx.height, ctx.width
+    h = ctx.height
     n = len(frames)
     scan_mask = np.ones((h, 1, 1), dtype=np.float32)
     if scanlines:

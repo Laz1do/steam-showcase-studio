@@ -27,6 +27,13 @@ from urllib.parse import parse_qs, urlparse
 
 sys.dont_write_bytecode = True
 
+for _stream in (sys.stdout, sys.stderr):
+    if _stream is not None and hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
@@ -466,6 +473,9 @@ def run_build_job_inprocess(job_id: str, cli_argv: list[str], out_dir: Path, has
 def run_build_job(job_id: str, cmd: list[str], out_dir: Path, has_upload: bool) -> None:
     job = JOBS[job_id]
     try:
+        sub_env = os.environ.copy()
+        sub_env["PYTHONUTF8"] = "1"
+        sub_env["PYTHONIOENCODING"] = "utf-8"
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -473,6 +483,7 @@ def run_build_job(job_id: str, cmd: list[str], out_dir: Path, has_upload: bool) 
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=sub_env,
         )
         JOB_PROCS[job_id] = proc
         assert proc.stdout is not None

@@ -52,6 +52,8 @@ class TestWorkbenchUIE2E(unittest.TestCase):
             env = os.environ.copy()
             env["STEAM_SHOWCASE_PROFILE"] = str(root / "empty_prof")
             env["STEAM_SHOWCASE_EFFECTS_DIR"] = str(fx_dir)
+            env["PYTHONUTF8"] = "1"
+            env["PYTHONIOENCODING"] = "utf-8"
 
             proc = subprocess.Popen(
                 [sys.executable, "-B", str(REPO_ROOT / "scripts" / "studio.py"), "--port", "0"],
@@ -59,20 +61,23 @@ class TestWorkbenchUIE2E(unittest.TestCase):
                 stderr=subprocess.STDOUT,
                 text=True,
                 encoding="utf-8",
+                errors="replace",
                 env=env,
             )
             url = None
+            boot_lines = []
             t0 = time.time()
-            while time.time() - t0 < 12:
+            while time.time() - t0 < 15:
                 assert proc.stdout is not None
                 line = proc.stdout.readline()
                 if not line:
                     break
+                boot_lines.append(line.rstrip())
                 m = re.search(r"http://127\.0\.0\.1:\d+/", line)
                 if m:
                     url = m.group(0)
                     break
-            self.assertIsNotNone(url, "studio.py did not print a localhost URL")
+            self.assertIsNotNone(url, "studio.py did not print a localhost URL. Output:\n" + "\n".join(boot_lines))
 
             errors = []
             out_dir_to_clean = None
