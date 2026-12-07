@@ -1,0 +1,992 @@
+#!/usr/bin/env python3
+"""Local Visual Workbench server for Steam Showcase Studio (zero third-party web frameworks)."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import ctypes
+import hmac
+import io
+import json
+import mimetypes
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import uuid
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, Optional, Set
+from urllib.parse import parse_qs, urlparse
+
+sys.dont_write_bytecode = True
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from PIL import Image
+
+from core.ai_cutout import is_model_available
+from core.effects import discover_user_effects, resolve_user_effects_dir
+from core.media import (
+    GIF_EXTS,
+    IMAGE_EXTS,
+    VIDEO_EXTS,
+    find_gifsicle,
+    probe_video_info,
+    resolve_input_source,
+)
+from core.steam_bg_resolver import is_steam_bg_page_url, resolve_steam_bg_url
+from core.uploader import (
+    check_steam_session,
+    fetch_current_profile_background,
+    list_steam_showcase_slots,
+    login_steam_account,
+    logout_steam_account,
+    read_cached_steam_session,
+)
+
+
+def _resolve_ui_html_path() -> Path:
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        cand = Path(meipass) / "scripts" / "studio_ui.html"
+        if cand.exists():
+            return cand
+    return SCRIPT_DIR / "studio_ui.html"
+
+
+UI_HTML_PATH = _resolve_ui_html_path()
+CLI_PATH = SCRIPT_DIR / "steam_showcase.py"
+STAGING_DIR = Path.home() / ".steam-showcase" / "studio_imports"
+BG_PREVIEW_CACHE_DIR = Path.home() / ".steam-showcase" / "bg_cache"
+MEDIA_EXTS = VIDEO_EXTS | IMAGE_EXTS | GIF_EXTS
+MAX_UPLOAD_BYTES = 512 * 1024 * 1024  # 512 MB sanity limit
+
+STUDIO_TOKEN = secrets.token_urlsafe(24)
+JOBS: Dict[str, Dict[str, Any]] = {}
+JOB_PROCS: Dict[str, subprocess.Popen] = {}
+JOB_THREADS: Dict[str, int] = {}
+INITIAL_FILE: Optional[Path] = None
+ALLOWED_FILES: Set[Path] = set()
+ALLOWED_DIRS: Set[Path] = set()
+STEAM_BG_PREVIEW_CACHE: Optional[Dict[str, Any]] = None
+STATE_LOCK = threading.Lock()
+STEAM_LOCK = threading.Lock()
+INPROC_BUILD_LOCK = threading.Lock()
+STEAM_AUTH: Dict[str, Any] = {
+    "busy": False,
+    "action": None,
+    "status": "idle",
+    "message": "",
+    "result": None,
+}
+
+
+class _JobCancelled(BaseException):
+    """Internal control-flow exception raised when cancelling an in-process frozen build job."""
+
+
+class _JobLogStream(io.TextIOBase):
+    """Line-buffered stdout/stderr sink for in-process frozen jobs (avoids PyInstaller double-unpack)."""
+
+    def __init__(self, job: Dict[str, Any], has_upload: bool) -> None:
+        self._job = job
+        self._has_upload = has_upload
+        self._buf = ""
+
+    def write(self, s: str) -> int:
+        if not s:
+            return 0
+        if self._job.get("cancel_requested"):
+            raise _JobCancelled()
+        self._job["logs"] += s
+        self._buf += s
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            _update_job_progress(self._job, line, self._has_upload)
+        return len(s)
+
+    def flush(self) -> None:
+        if self._buf:
+            _update_job_progress(self._job, self._buf, self._has_upload)
+            self._buf = ""
+        if self._job.get("cancel_requested"):
+            raise _JobCancelled()
+
+
+def register_allowed_file(path: Path) -> Path:
+    rp = path.resolve()
+    with STATE_LOCK:
+        ALLOWED_FILES.add(rp)
+    return rp
+
+
+def register_allowed_dir(path: Path) -> Path:
+    rp = path.resolve()
+    with STATE_LOCK:
+        ALLOWED_DIRS.add(rp)
+    return rp
+
+
+def is_path_allowed(path: Path, allow_dir: bool = False) -> bool:
+    try:
+        rp = path.resolve()
+    except Exception:
+        return False
+    with STATE_LOCK:
+        if rp in ALLOWED_FILES:
+            return True
+        if allow_dir and rp in ALLOWED_DIRS:
+            return True
+        for d in ALLOWED_DIRS:
+            if rp == d or d in rp.parents:
+                return True
+    return False
+
+
+def _cleanup_old_staging(max_age_days: int = 3, keep_latest: int = 20) -> None:
+    if not STAGING_DIR.exists():
+        return
+    try:
+        files = [p for p in STAGING_DIR.iterdir() if p.is_file()]
+        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        cutoff = time.time() - max_age_days * 86400
+        for idx, p in enumerate(files):
+            if idx >= keep_latest or p.stat().st_mtime < cutoff:
+                p.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _open_local_path(target: Path) -> None:
+    if sys.platform == "win32":
+        os.startfile(str(target))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(target)])
+    else:
+        subprocess.Popen(["xdg-open", str(target)])
+
+
+def _has_running_job() -> bool:
+    return any(j.get("status") == "running" for j in JOBS.values())
+
+
+def _run_steam_login(force_relogin: bool) -> None:
+    with STEAM_LOCK:
+        try:
+            res = login_steam_account(force_relogin=force_relogin)
+            name = res.get("account_name") or "Steam 账号"
+            STEAM_AUTH.update({
+                "busy": False,
+                "action": "login",
+                "status": "done",
+                "message": f"已登录：{name}",
+                "result": res,
+            })
+        except Exception as exc:
+            STEAM_AUTH.update({
+                "busy": False,
+                "action": "login",
+                "status": "error",
+                "message": str(exc),
+                "result": read_cached_steam_session(),
+            })
+
+
+def probe_media_summary(path: Path) -> dict:
+    path = path.resolve()
+    if not path.exists() or not path.is_file():
+        raise FileNotFoundError(f"找不到文件: {path}")
+    ext = path.suffix.lower()
+    if ext not in MEDIA_EXTS:
+        raise ValueError(f"不支持的文件格式: {ext or '未知'}")
+    if ext in VIDEO_EXTS:
+        info = probe_video_info(path)
+        return {
+            "path": str(path),
+            "name": path.name,
+            "kind": "video",
+            "width": info["width"],
+            "height": info["height"],
+            "fps": round(info["fps"], 2),
+            "duration": round(info["duration"], 2),
+        }
+    with Image.open(path) as im:
+        n_frames = int(getattr(im, "n_frames", 1) or 1)
+        is_anim = bool(getattr(im, "is_animated", False)) or n_frames > 1
+        return {
+            "path": str(path),
+            "name": path.name,
+            "kind": "gif" if is_anim else "image",
+            "width": im.width,
+            "height": im.height,
+            "fps": None,
+            "duration": None,
+        }
+
+
+def find_latest_download() -> Optional[Path]:
+    dl = Path.home() / "Downloads"
+    if not dl.exists():
+        return None
+    cands = [p for p in dl.iterdir() if p.is_file() and p.suffix.lower() in MEDIA_EXTS]
+    if not cands:
+        return None
+    cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return cands[0]
+
+
+def _present(val: Any) -> bool:
+    return val is not None and str(val).strip() != ""
+
+
+def build_cli_argv_from_payload(payload: dict) -> tuple[list[str], Path]:
+    src = Path(payload["input_path"]).resolve()
+    if not is_path_allowed(src, allow_dir=False):
+        raise PermissionError("输入素材未通过导入校验，请先在工作台导入素材")
+
+    mode = payload.get("mode", "artwork")
+    is_static = bool(payload.get("is_static", False))
+    cutout = payload.get("cutout", "none")
+
+    safe_stem = re.sub(r"[^0-9A-Za-z_\u4e00-\u9fff-]+", "_", src.stem)[:24] or "showcase"
+    tag = "static" if is_static else "anim"
+    out_dir = (src.parent if src.parent != STAGING_DIR else Path.home() / "Downloads") / f"steam_{mode}_{tag}_{safe_stem}"
+
+    argv = ["build", "-m", mode, "-o", str(out_dir)]
+
+    if cutout != "none":
+        bg_src = (payload.get("bg_source") or "auto").strip() or "auto"
+        argv += ["--bg", bg_src, "--fg", str(src), "--blend", cutout]
+        if not payload.get("auto_glass", True):
+            argv.append("--no-auto-glass")
+        if payload.get("with_avatar"):
+            argv.append("--with-avatar")
+        if _present(payload.get("fg_scale")):
+            argv += ["--fg-scale", str(payload["fg_scale"])]
+        if _present(payload.get("fg_x")):
+            argv += ["--fg-x", str(payload["fg_x"])]
+        if _present(payload.get("fg_y")):
+            argv += ["--fg-y", str(payload["fg_y"])]
+        if cutout in ("ai", "ai-static"):
+            if payload.get("download_ai_model"):
+                argv.append("--download-ai-model")
+            else:
+                argv.append("--no-download-ai-model")
+        if payload.get("no_light_wrap"):
+            argv.append("--no-light-wrap")
+        else:
+            if _present(payload.get("light_wrap")):
+                argv += ["--light-wrap", str(payload["light_wrap"])]
+            if _present(payload.get("color_harmonize")):
+                argv += ["--color-harmonize", str(payload["color_harmonize"])]
+    else:
+        argv += ["-i", str(src)]
+
+    if is_static:
+        argv.append("--static")
+        if _present(payload.get("start")):
+            argv += ["--start", str(payload["start"])]
+    else:
+        if _present(payload.get("start")):
+            argv += ["--start", str(payload["start"])]
+        if _present(payload.get("duration")):
+            argv += ["--duration", str(payload["duration"])]
+        if _present(payload.get("fps")):
+            argv += ["--fps", str(payload["fps"])]
+        loop_mode = str(payload.get("loop_mode") or "normal").strip().lower()
+        if loop_mode in ("crossfade", "pingpong"):
+            argv += ["--loop-mode", loop_mode]
+        if payload.get("auto_loop"):
+            argv.append("--auto-loop")
+        if payload.get("motion_adaptive"):
+            argv.append("--motion-adaptive")
+        effects = [e for e in (payload.get("effects") or []) if e]
+        if effects:
+            argv += ["--effect", ",".join(effects)]
+        if payload.get("particle_style"):
+            argv += ["--effect-opt", f"particles_style={payload['particle_style']}"]
+
+        # Validate custom effect plugin paths strictly against ~/.steam-showcase/effects/ or bundled custom_effects/
+        allowed_fx_roots = [resolve_user_effects_dir(), (SCRIPT_DIR / "custom_effects").resolve()]
+        custom_list = payload.get("custom_effects") or (
+            [payload["custom_effect"]] if payload.get("custom_effect") else []
+        )
+        for ce in custom_list:
+            ce_p = Path(str(ce)).resolve()
+            if ce_p.is_file() and ce_p.suffix.lower() == ".py" and any(root in ce_p.parents for root in allowed_fx_roots):
+                argv += ["--custom-effect", str(ce_p)]
+
+    if _present(payload.get("height")):
+        argv += ["--height", str(payload["height"])]
+    if _present(payload.get("focus_x")):
+        argv += ["--focus-x", str(payload["focus_x"])]
+    if _present(payload.get("focus_y")):
+        argv += ["--focus-y", str(payload["focus_y"])]
+    if _present(payload.get("target_mb")):
+        argv += ["--target-mb", str(payload["target_mb"])]
+    if payload.get("title"):
+        argv += ["--title", str(payload["title"])]
+    if payload.get("subtitle"):
+        argv += ["--subtitle", str(payload["subtitle"])]
+    if payload.get("watermark"):
+        argv += ["--watermark", str(payload["watermark"])]
+    if payload.get("text_style"):
+        argv += ["--text-style", str(payload["text_style"])]
+
+    deploy = payload.get("deploy", "local")
+    if deploy == "auto-equip":
+        argv += ["--upload", "--auto-equip"]
+        if _present(payload.get("equip_slot")):
+            argv += ["--equip-slot", str(payload["equip_slot"])]
+    elif deploy == "upload":
+        argv += ["--upload"]
+
+    return argv, out_dir
+
+
+def build_cli_args_from_payload(payload: dict) -> tuple[list[str], Path]:
+    argv, out_dir = build_cli_argv_from_payload(payload)
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "--internal-cli"] + argv
+    else:
+        cmd = [sys.executable, "-B", "-u", str(CLI_PATH)] + argv
+    return cmd, out_dir
+
+
+def _update_job_progress(job: Dict[str, Any], line: str, has_upload: bool) -> None:
+    s = line.strip()
+    if not s:
+        return
+    m_ai = re.search(r"\[AI抠图\]\s*进度\s*(\d+)/(\d+)", s)
+    if m_ai:
+        cur, tot = int(m_ai.group(1)), max(1, int(m_ai.group(2)))
+        pct = 25 + int(round((cur / tot) * 21))
+        job["progress"] = max(job["progress"], min(46, pct))
+        job["stage"] = f"2/5 AI 动漫抠图 ({cur}/{tot} 帧)"
+        return
+    if "[1/5]" in s:
+        job["progress"] = max(job["progress"], 14)
+        job["stage"] = "1/5 加载素材与背景"
+    elif "[2/5]" in s:
+        job["progress"] = max(job["progress"], 24)
+        job["stage"] = "2/5 前景抠图与背景融合"
+    elif "[AI抠图]" in s:
+        job["progress"] = max(job["progress"], 25)
+        job["stage"] = "2/5 AI 动漫抠图处理中"
+    elif "[3/5]" in s:
+        job["progress"] = max(job["progress"], 48)
+        job["stage"] = "3/5 应用动态特效"
+    elif "[4/5]" in s:
+        job["progress"] = max(job["progress"], 62)
+        job["stage"] = "4/5 切片与 ≤5MB 压制修补"
+    elif s.startswith("-> ") and job["progress"] >= 62 and job["progress"] < 80:
+        job["progress"] = min(80, job["progress"] + 5)
+    elif "[5/5]" in s:
+        job["progress"] = max(job["progress"], 84 if has_upload else 95)
+        job["stage"] = "5/5 生成离线预览页"
+    elif "[自动上传" in s or "[提交上传]" in s:
+        job["progress"] = max(job["progress"], 88)
+        job["stage"] = "自动上传切片到 Steam"
+    elif "[上传成功" in s:
+        job["progress"] = min(94, max(job["progress"], 90) + 2)
+    elif "[自动装配]" in s:
+        job["progress"] = max(job["progress"], 95)
+        job["stage"] = "自动装进 Steam 展柜"
+
+
+def _finalize_job_outputs(job: Dict[str, Any], out_dir: Path) -> None:
+    job["status"] = "done"
+    job["progress"] = 100
+    job["stage"] = "全部完成"
+    mf = out_dir / "manifest.json"
+    if mf.exists():
+        job["manifest"] = json.loads(mf.read_text(encoding="utf-8"))
+    up = out_dir / "uploaded_items.json"
+    if up.exists():
+        job["uploaded"] = json.loads(up.read_text(encoding="utf-8"))
+    eq = out_dir / "equipped_result.json"
+    if eq.exists():
+        job["equipped"] = json.loads(eq.read_text(encoding="utf-8"))
+
+
+def run_build_job_inprocess(job_id: str, cli_argv: list[str], out_dir: Path, has_upload: bool) -> None:
+    """Execute CLI build inside the current process (used by single-file .exe to avoid double PyInstaller unpack)."""
+    import steam_showcase
+
+    job = JOBS[job_id]
+    tid = threading.current_thread().ident
+    if tid is not None:
+        JOB_THREADS[job_id] = tid
+    stream = _JobLogStream(job, has_upload)
+    try:
+        with INPROC_BUILD_LOCK:
+            if job.get("cancel_requested"):
+                raise _JobCancelled()
+            with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
+                try:
+                    rc = int(steam_showcase.main(cli_argv))
+                except SystemExit as se:
+                    rc = int(se.code) if isinstance(se.code, int) else (0 if se.code is None else 1)
+            stream.flush()
+        if job.get("cancel_requested"):
+            job["status"] = "cancelled"
+            job["stage"] = "任务已中止"
+            job["logs"] += "\n[已取消] 用户手动中止了本次任务。\n"
+        elif rc == 0:
+            _finalize_job_outputs(job, out_dir)
+        else:
+            job["status"] = "error"
+            job["stage"] = f"执行失败 (退出码 {rc})"
+            job["logs"] += f"\n[退出码 {rc}] 执行未完成，请查看上方日志。\n"
+    except _JobCancelled:
+        job["status"] = "cancelled"
+        job["stage"] = "任务已中止"
+        job["logs"] += "\n[已取消] 用户手动中止了本次任务。\n"
+    except Exception as exc:
+        if job.get("cancel_requested"):
+            job["status"] = "cancelled"
+            job["stage"] = "任务已中止"
+        else:
+            job["status"] = "error"
+            job["stage"] = "执行异常"
+            job["logs"] += f"\n异常: {exc}\n"
+    finally:
+        JOB_THREADS.pop(job_id, None)
+
+
+def run_build_job(job_id: str, cmd: list[str], out_dir: Path, has_upload: bool) -> None:
+    job = JOBS[job_id]
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        JOB_PROCS[job_id] = proc
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            job["logs"] += line
+            _update_job_progress(job, line, has_upload)
+        rc = proc.wait()
+        if job.get("cancel_requested"):
+            job["status"] = "cancelled"
+            job["stage"] = "任务已中止"
+            job["logs"] += "\n[已取消] 用户手动中止了本次任务。\n"
+        elif rc == 0:
+            _finalize_job_outputs(job, out_dir)
+        else:
+            job["status"] = "error"
+            job["stage"] = f"执行失败 (退出码 {rc})"
+            job["logs"] += f"\n[退出码 {rc}] 执行未完成，请查看上方日志。\n"
+    except Exception as exc:
+        if job.get("cancel_requested"):
+            job["status"] = "cancelled"
+            job["stage"] = "任务已中止"
+        else:
+            job["status"] = "error"
+            job["stage"] = "执行异常"
+            job["logs"] += f"\n异常: {exc}\n"
+    finally:
+        JOB_PROCS.pop(job_id, None)
+
+
+def cancel_build_job(job_id: str) -> bool:
+    job = JOBS.get(job_id)
+    if not job or job.get("status") != "running":
+        return False
+    job["cancel_requested"] = True
+    job["stage"] = "正在中止…"
+    proc = JOB_PROCS.get(job_id)
+    if proc and proc.poll() is None:
+        try:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2.5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        except Exception:
+            pass
+    tid = JOB_THREADS.get(job_id)
+    if tid is not None:
+        try:
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(
+                ctypes.c_ulong(tid), ctypes.py_object(_JobCancelled)
+            )
+        except Exception:
+            pass
+    return True
+
+
+class StudioHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return  # Keep terminal clean
+
+    def _allowed_hosts(self) -> Set[str]:
+        port = self.server.server_address[1]
+        return {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    def _is_local_request(self) -> bool:
+        host = (self.headers.get("Host") or "").strip().lower()
+        allowed_hosts = self._allowed_hosts()
+        if host not in allowed_hosts:
+            return False
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin:
+            allowed_origins = {f"http://{h}" for h in allowed_hosts}
+            if origin not in allowed_origins:
+                return False
+        return True
+
+    def _check_post_security(self) -> bool:
+        if not self._is_local_request():
+            self._send_json({"error": "拒绝非本机来源请求"}, 403)
+            return False
+        token = (self.headers.get("X-Studio-Token") or "").strip()
+        if not token or not hmac.compare_digest(token, STUDIO_TOKEN):
+            self._send_json({"error": "无效的会话安全令牌，请刷新工作台页面"}, 403)
+            return False
+        return True
+
+    def _send_json(self, obj: Any, status: int = 200) -> None:
+        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self) -> None:  # noqa: N802
+        if not self._is_local_request():
+            self._send_json({"error": "Forbidden Host/Origin"}, 403)
+            return
+
+        parsed = urlparse(self.path)
+        if parsed.path in ("/", "/index.html"):
+            html_text = UI_HTML_PATH.read_text(encoding="utf-8").replace("__STUDIO_TOKEN__", STUDIO_TOKEN)
+            raw = html_text.encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if parsed.path == "/api/init":
+            init_media = None
+            if INITIAL_FILE and INITIAL_FILE.exists():
+                try:
+                    register_allowed_file(INITIAL_FILE)
+                    init_media = probe_media_summary(INITIAL_FILE)
+                except Exception:
+                    init_media = None
+            steam_state = read_cached_steam_session()
+            self._send_json({
+                "gifsicle": bool(find_gifsicle()),
+                "ai_model": is_model_available(),
+                "edge_profile": bool(steam_state.get("logged_in")),
+                "steam": steam_state,
+                "steam_auth": dict(STEAM_AUTH),
+                "initial_media": init_media,
+                "custom_effects": discover_user_effects(),
+                "effects_dir": str(resolve_user_effects_dir()),
+            })
+            return
+
+        if parsed.path == "/api/effects":
+            self._send_json({
+                "custom_effects": discover_user_effects(),
+                "effects_dir": str(resolve_user_effects_dir()),
+            })
+            return
+
+        if parsed.path == "/api/steam/status":
+            qs = parse_qs(parsed.query)
+            verify = (qs.get("verify") or ["0"])[0] in ("1", "true", "yes")
+            if verify and not _has_running_job() and not STEAM_AUTH["busy"]:
+                with STEAM_LOCK:
+                    try:
+                        steam_state = check_steam_session()
+                    except Exception as e:
+                        self._send_json({"error": str(e), "steam": read_cached_steam_session()}, 500)
+                        return
+                self._send_json({"steam": steam_state, "steam_auth": dict(STEAM_AUTH)})
+                return
+            self._send_json({
+                "steam": read_cached_steam_session(),
+                "steam_auth": dict(STEAM_AUTH),
+                "skipped": verify,
+            })
+            return
+
+        if parsed.path == "/api/steam/slots":
+            if _has_running_job() or STEAM_AUTH["busy"]:
+                self._send_json({"error": "当前有任务或登录操作正在运行，请稍后读取展柜槽位"}, 409)
+                return
+            try:
+                with STEAM_LOCK:
+                    res = list_steam_showcase_slots()
+                self._send_json(res)
+            except Exception as e:
+                self._send_json({"error": str(e)}, 400)
+            return
+
+        if parsed.path == "/api/steam/bg-preview":
+            global STEAM_BG_PREVIEW_CACHE
+            qs = parse_qs(parsed.query)
+            custom_url = (qs.get("url") or [""])[0].strip()
+            refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+
+            if custom_url:
+                try:
+                    bg_url = custom_url
+                    bg_kind = "static_image"
+                    title = ""
+                    if is_steam_bg_page_url(bg_url):
+                        resolved = resolve_steam_bg_url(bg_url)
+                        bg_url = resolved["bg_url"]
+                        bg_kind = resolved["bg_kind"]
+                        title = resolved.get("title") or ""
+                    local_p = resolve_input_source(bg_url, BG_PREVIEW_CACHE_DIR)
+                    register_allowed_file(local_p)
+                    if local_p.suffix.lower() in VIDEO_EXTS:
+                        bg_kind = "animated_video"
+                    self._send_json({
+                        "bg_path": str(local_p),
+                        "bg_kind": bg_kind,
+                        "is_video": local_p.suffix.lower() in VIDEO_EXTS,
+                        "glass_blur": 0.0,
+                        "glass_dark": 0.0,
+                        "title": title,
+                    })
+                except Exception as e:
+                    self._send_json({"error": str(e)}, 400)
+                return
+
+            if STEAM_BG_PREVIEW_CACHE and not refresh:
+                cached_p = Path(STEAM_BG_PREVIEW_CACHE["bg_path"])
+                if cached_p.exists():
+                    register_allowed_file(cached_p)
+                    self._send_json(STEAM_BG_PREVIEW_CACHE)
+                    return
+
+            if _has_running_job() or STEAM_AUTH["busy"]:
+                self._send_json({"error": "当前有任务或登录操作正在运行，请稍后再载入主页背景"}, 409)
+                return
+            try:
+                with STEAM_LOCK:
+                    meta = fetch_current_profile_background()
+                if not meta.get("bg_url"):
+                    self._send_json({"error": "当前 Steam 主页未装备自定义背景"}, 404)
+                    return
+                local_p = resolve_input_source(meta["bg_url"], BG_PREVIEW_CACHE_DIR)
+                register_allowed_file(local_p)
+                payload = {
+                    "bg_path": str(local_p),
+                    "bg_kind": meta.get("bg_kind") or "static_image",
+                    "is_video": local_p.suffix.lower() in VIDEO_EXTS,
+                    "glass_blur": float(meta.get("glass_blur") or 0.0),
+                    "glass_dark": float(meta.get("glass_dark") or 0.0),
+                    "persona_name": meta.get("persona_name"),
+                }
+                STEAM_BG_PREVIEW_CACHE = payload
+                self._send_json(payload)
+            except Exception as e:
+                self._send_json({"error": str(e)}, 400)
+            return
+
+        if parsed.path == "/api/import-latest":
+            latest = find_latest_download()
+            if not latest:
+                self._send_json({"error": "Downloads 目录下未找到视频或图片文件"}, 404)
+                return
+            try:
+                register_allowed_file(latest)
+                self._send_json(probe_media_summary(latest))
+            except Exception as e:
+                self._send_json({"error": str(e)}, 400)
+            return
+
+        if parsed.path == "/api/media":
+            qs = parse_qs(parsed.query)
+            job_id = (qs.get("job") or [""])[0].strip()
+            rel_file = (qs.get("file") or [""])[0].strip()
+            raw_p = (qs.get("path") or [""])[0]
+
+            if job_id and rel_file:
+                job = JOBS.get(job_id)
+                if not job:
+                    self._send_json({"error": "Job not found"}, 404)
+                    return
+                out_root = Path(job["out_dir"]).resolve()
+                p = (out_root / rel_file).resolve()
+                if out_root not in p.parents and p != out_root:
+                    self._send_json({"error": "非法文件路径"}, 403)
+                    return
+            elif raw_p:
+                p = Path(raw_p)
+            else:
+                self._send_json({"error": "缺少文件路径参数"}, 400)
+                return
+
+            if not is_path_allowed(p, allow_dir=False):
+                self._send_json({"error": "拒绝访问未授权的本地文件路径"}, 403)
+                return
+            if p.suffix.lower() not in MEDIA_EXTS:
+                self._send_json({"error": "仅允许读取受支持的媒体文件"}, 403)
+                return
+            if not p.exists() or not p.is_file():
+                self.send_error(404)
+                return
+            ctype, _ = mimetypes.guess_type(str(p))
+            data = p.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", ctype or "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if parsed.path.startswith("/api/job/"):
+            jid = parsed.path.split("/")[-1]
+            job = JOBS.get(jid)
+            if not job:
+                self._send_json({"error": "Job not found"}, 404)
+                return
+            self._send_json(job)
+            return
+
+        self.send_error(404)
+
+    def do_POST(self) -> None:  # noqa: N802
+        if not self._check_post_security():
+            return
+
+        parsed = urlparse(self.path)
+        length = int(self.headers.get("Content-Length", "0"))
+        if length < 0 or length > MAX_UPLOAD_BYTES:
+            self._send_json({"error": "请求体积超出限制"}, 413)
+            return
+        body = self.rfile.read(length) if length > 0 else b""
+
+        if parsed.path == "/api/import-upload":
+            qs = parse_qs(parsed.query)
+            orig_name = Path((qs.get("name") or ["upload.bin"])[0]).name
+            ext = Path(orig_name).suffix.lower()
+            if ext not in MEDIA_EXTS:
+                self._send_json({"error": f"不支持的素材格式: {ext or '未知'}"}, 400)
+                return
+            safe_stem = re.sub(r"[^0-9A-Za-z_\u4e00-\u9fff-]+", "_", Path(orig_name).stem)[:40] or "media"
+            STAGING_DIR.mkdir(parents=True, exist_ok=True)
+            dst = STAGING_DIR / f"{safe_stem}_{uuid.uuid4().hex[:6]}{ext}"
+            dst.write_bytes(body)
+            try:
+                summary = probe_media_summary(dst)
+                summary["name"] = orig_name
+                register_allowed_file(dst)
+                self._send_json(summary)
+            except Exception as e:
+                dst.unlink(missing_ok=True)
+                self._send_json({"error": str(e)}, 400)
+            return
+
+        if parsed.path == "/api/import-path":
+            try:
+                data = json.loads(body.decode("utf-8"))
+                p = Path(str(data.get("path", "")).strip().strip("\"'")).resolve()
+                summary = probe_media_summary(p)
+                register_allowed_file(p)
+                self._send_json(summary)
+            except Exception as e:
+                self._send_json({"error": str(e)}, 400)
+            return
+
+        if parsed.path == "/api/open-path":
+            try:
+                data = json.loads(body.decode("utf-8")) if body else {}
+                job_id = str(data.get("job_id") or "").strip()
+                rel_file = str(data.get("file") or "").strip()
+                if job_id:
+                    job = JOBS.get(job_id)
+                    if not job:
+                        self._send_json({"error": "Job not found"}, 404)
+                        return
+                    target = Path(job["out_dir"]) / Path(rel_file).name if rel_file else Path(job["out_dir"])
+                else:
+                    target = Path(str(data.get("path", "")))
+                if not is_path_allowed(target, allow_dir=True):
+                    self._send_json({"error": "拒绝打开未授权路径"}, 403)
+                    return
+                if not target.exists():
+                    self._send_json({"error": "目标路径不存在"}, 404)
+                    return
+                _open_local_path(target.resolve())
+                self._send_json({"ok": True})
+            except Exception as e:
+                self._send_json({"error": str(e)}, 400)
+            return
+
+        if parsed.path == "/api/steam/login":
+            if _has_running_job():
+                self._send_json({"error": "当前有展柜任务正在执行，请等待完成后再登录 Steam"}, 409)
+                return
+            if STEAM_AUTH["busy"]:
+                self._send_json({"ok": True, "already_running": True, "steam_auth": dict(STEAM_AUTH)})
+                return
+            try:
+                data = json.loads(body.decode("utf-8")) if body else {}
+            except Exception:
+                data = {}
+            force_relogin = bool(data.get("force", False))
+            STEAM_AUTH.update({
+                "busy": True,
+                "action": "login",
+                "status": "running",
+                "message": "请在弹出的 Microsoft Edge 窗口中扫码或输密码登录 Steam...",
+                "result": None,
+            })
+            t = threading.Thread(target=_run_steam_login, args=(force_relogin,), daemon=True)
+            t.start()
+            self._send_json({"ok": True, "steam_auth": dict(STEAM_AUTH)})
+            return
+
+        if parsed.path == "/api/steam/logout":
+            if _has_running_job():
+                self._send_json({"error": "当前有展柜任务正在执行，请等待完成后再退出登录"}, 409)
+                return
+            if STEAM_AUTH["busy"]:
+                self._send_json({"error": "当前正在等待 Steam 登录完成，请先关闭弹出的登录窗口"}, 409)
+                return
+            try:
+                with STEAM_LOCK:
+                    res = logout_steam_account()
+                STEAM_AUTH.update({
+                    "busy": False,
+                    "action": "logout",
+                    "status": "done",
+                    "message": "已退出 Steam 账号",
+                    "result": res,
+                })
+                self._send_json({"ok": True, "steam": res, "steam_auth": dict(STEAM_AUTH)})
+            except Exception as e:
+                self._send_json({"error": str(e)}, 500)
+            return
+
+        if parsed.path.startswith("/api/job/") and parsed.path.endswith("/cancel"):
+            parts = [x for x in parsed.path.split("/") if x]
+            jid = parts[2] if len(parts) >= 4 else ""
+            if cancel_build_job(jid):
+                self._send_json({"ok": True, "id": jid})
+            else:
+                self._send_json({"error": "任务不存在或已结束"}, 404)
+            return
+
+        if parsed.path == "/api/build":
+            if _has_running_job():
+                self._send_json({"error": "当前已有展柜制作任务正在运行，请等待完成或先中止当前任务"}, 409)
+                return
+            if STEAM_AUTH["busy"]:
+                self._send_json({"error": "正在等待 Steam 登录完成，请先完成登录或关闭登录窗口"}, 409)
+                return
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                cli_argv, out_dir = build_cli_argv_from_payload(payload)
+                register_allowed_dir(out_dir)
+                jid = uuid.uuid4().hex[:10]
+                has_upload = payload.get("deploy", "local") in ("upload", "auto-equip")
+                JOBS[jid] = {
+                    "id": jid,
+                    "status": "running",
+                    "progress": 6,
+                    "stage": "正在启动处理流水线",
+                    "cancel_requested": False,
+                    "out_dir": str(out_dir),
+                    "logs": f">>> 输出目录: {out_dir}\n",
+                    "manifest": None,
+                    "uploaded": None,
+                    "equipped": None,
+                }
+                if getattr(sys, "frozen", False):
+                    t = threading.Thread(
+                        target=run_build_job_inprocess,
+                        args=(jid, cli_argv, out_dir, has_upload),
+                        daemon=True,
+                    )
+                else:
+                    cmd = [sys.executable, "-B", "-u", str(CLI_PATH)] + cli_argv
+                    t = threading.Thread(
+                        target=run_build_job,
+                        args=(jid, cmd, out_dir, has_upload),
+                        daemon=True,
+                    )
+                t.start()
+                self._send_json({"job_id": jid, "out_dir": str(out_dir)})
+            except PermissionError as e:
+                self._send_json({"error": str(e)}, 403)
+            except Exception as e:
+                self._send_json({"error": str(e)}, 400)
+            return
+
+        self.send_error(404)
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    global INITIAL_FILE
+    ap = argparse.ArgumentParser(description="Steam 展柜可视化本地工作台")
+    ap.add_argument("file", nargs="?", default=None, help="可选：启动时自动导入的素材路径")
+    ap.add_argument("--port", type=int, default=None, help="指定端口（默认优先使用 18765，占用则自动分配）")
+    ap.add_argument("--open", action="store_true", help="启动后自动打开默认浏览器（默认不自动打开，由用户复制地址）")
+    ap.add_argument("--no-browser", action="store_true", help="兼容参数：不自动打开浏览器（现已为默认行为）")
+    args = ap.parse_args(argv)
+
+    _cleanup_old_staging()
+
+    if args.file:
+        p = Path(args.file.strip("\"'"))
+        if p.exists():
+            INITIAL_FILE = register_allowed_file(p)
+
+    if args.port is not None:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), StudioHandler)
+    else:
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", 18765), StudioHandler)
+        except OSError:
+            server = ThreadingHTTPServer(("127.0.0.1", 0), StudioHandler)
+
+    port = server.server_address[1]
+    url = f"http://127.0.0.1:{port}/"
+    print("================================================")
+    print("  Steam 展柜工坊已启动（关闭此窗口即退出）")
+    print("  请复制下方地址到浏览器打开:")
+    print()
+    print(f"  {url}")
+    print()
+    print("================================================", flush=True)
+    if args.open and not args.no_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

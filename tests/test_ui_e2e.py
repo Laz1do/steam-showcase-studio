@@ -1,0 +1,141 @@
+"""Playwright headless UI regression test for the local web workbench (runs in CI on Windows & Linux)."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _launch_any_browser(p):
+    """Prefer system Edge/Chrome (Windows) or bundled Playwright Chromium (Linux CI)."""
+    last_err = None
+    for ch in ("msedge", "chrome", None):
+        try:
+            kwargs = {"headless": True}
+            if ch:
+                kwargs["channel"] = ch
+            return p.chromium.launch(**kwargs)
+        except Exception as e:
+            last_err = e
+    raise RuntimeError(f"No browser available for UI regression test: {last_err}")
+
+
+class TestWorkbenchUIE2E(unittest.TestCase):
+    def test_workbench_i18n_slice_drag_custom_fx_and_build(self) -> None:
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright not installed")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fx_dir = root / "effects"
+            fx_dir.mkdir()
+            (fx_dir / "noop_badge.py").write_text(
+                '"""Noop test effect."""\nEFFECT_NAME = "TestFX"\ndef apply(frames, ctx):\n    return frames\n',
+                encoding="utf-8",
+            )
+            sample = root / "ui_demo.png"
+            Image.new("RGB", (1200, 700), (75, 105, 145)).save(sample)
+
+            env = os.environ.copy()
+            env["STEAM_SHOWCASE_PROFILE"] = str(root / "empty_prof")
+            env["STEAM_SHOWCASE_EFFECTS_DIR"] = str(fx_dir)
+
+            proc = subprocess.Popen(
+                [sys.executable, "-B", str(REPO_ROOT / "scripts" / "studio.py"), "--port", "0"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                env=env,
+            )
+            url = None
+            t0 = time.time()
+            while time.time() - t0 < 12:
+                assert proc.stdout is not None
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                m = re.search(r"http://127\.0\.0\.1:\d+/", line)
+                if m:
+                    url = m.group(0)
+                    break
+            self.assertIsNotNone(url, "studio.py did not print a localhost URL")
+
+            errors = []
+            out_dir_to_clean = None
+            try:
+                with sync_playwright() as p:
+                    try:
+                        browser = _launch_any_browser(p)
+                    except RuntimeError as e:
+                        self.skipTest(str(e))
+
+                    page = browser.new_page(viewport={"width": 1280, "height": 900})
+                    page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+                    page.on("console", lambda m: errors.append(f"console.{m.type}: {m.text}") if m.type == "error" else None)
+
+                    page.goto(url, wait_until="networkidle")
+
+                    # 1. Verify hot-loaded custom effect rendered into #fx-grid
+                    custom_btn = page.locator("#fx-grid .fx-custom:has-text('TestFX')")
+                    self.assertEqual(custom_btn.count(), 1)
+
+                    # 2. Verify 4-language i18n switcher (en -> ja -> ru -> zh)
+                    for lang, expected_title in [("en", "Artwork Showcase"), ("ja", "アートワーク"), ("ru", "Иллюстрации"), ("zh", "艺术作品展柜")]:
+                        page.locator("#lang-btn").click()
+                        page.locator(f'.lang-opt[data-lang="{lang}"]').click()
+                        self.assertEqual(page.locator("#top-title").inner_text().strip(), expected_title)
+
+                    # 3. Upload media, verify slice guide (including 4-panel guide mode) + focal drag
+                    page.locator("#file-picker").set_input_files(str(sample))
+                    page.locator("#slice-card.active").wait_for(timeout=6000)
+                    page.locator('#nav-list .nav-item[data-mode="guide"]').click()
+                    self.assertEqual(page.locator("#slice-overlay .slice-gap").count(), 3)
+                    page.locator('#nav-list .nav-item[data-mode="artwork"]').click()
+                    page.locator('#crop-seg button[data-val="506"]').click()
+                    box = page.locator("#slice-viewport").bounding_box()
+                    assert box is not None
+                    before_ro = page.locator("#slice-readout").inner_text().strip()
+                    page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
+                    page.mouse.down()
+                    page.mouse.move(box["x"] + box["width"] * 0.78, box["y"] + box["height"] * 0.5, steps=5)
+                    page.mouse.up()
+                    self.assertNotEqual(page.locator("#slice-readout").inner_text().strip(), before_ro)
+
+                    # 4. Run real static local build via CSRF-protected API
+                    page.locator('#anim-seg button[data-val="static"]').click()
+                    page.locator('#deploy-seg button[data-val="local"]').click()
+                    page.locator("#btn-run").click()
+                    page.locator("#result-card.active").wait_for(timeout=20000)
+                    self.assertEqual(page.locator("#progress-pct").inner_text().strip(), "100%")
+                    self.assertEqual(page.locator("#result-gallery img").count(), 2)
+
+                    log_txt = page.locator("#log-view").inner_text()
+                    m_out = re.search(r">>> 输出目录:\s*(.+)", log_txt)
+                    if m_out:
+                        out_dir_to_clean = Path(m_out.group(1).strip())
+                    browser.close()
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
+                if out_dir_to_clean and out_dir_to_clean.exists() and "ui_demo" in out_dir_to_clean.name:
+                    shutil.rmtree(out_dir_to_clean, ignore_errors=True)
+
+            self.assertEqual(errors, [], f"Console/Page errors detected: {errors}")
+
+
+if __name__ == "__main__":
+    unittest.main()

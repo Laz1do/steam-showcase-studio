@@ -1,0 +1,76 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "steam-showcase-studio"
+version = "1.0.0"
+description = "All-in-one Steam Profile Showcase Builder, Local Web Workbench, MCP Server & Cross-Platform AI Agent Skill"
+readme = "README_EN.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Laz1do", email = "Laz1do@users.noreply.github.com" }]
+requires-python = ">=3.10"
+keywords = ["steam", "showcase", "artwork", "gif", "anime-cutout", "mcp", "ai-skill"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Multimedia :: Video",
+]
+dependencies = [
+    "Pillow>=10.0.0",
+    "numpy>=1.24.0",
+    "requests>=2.31.0",
+    "imageio-ffmpeg>=0.5.1",
+]
+
+[project.optional-dependencies]
+upload = ["playwright>=1.45.0"]
+ai = ["onnxruntime>=1.18.0"]
+all = ["playwright>=1.45.0", "onnxruntime>=1.18.0"]
+dev = ["pytest>=8.0.0", "ruff>=0.6.0", "pyinstaller>=6.0.0"]
+
+[project.urls]
+Homepage = "https://github.com/Laz1do/steam-showcase-studio"
+Repository = "https://github.com/Laz1do/steam-showcase-studio"
+Issues = "https://github.com/Laz1do/steam-showcase-studio/issues"
+Releases = "https://github.com/Laz1do/steam-showcase-studio/releases"
+
+[project.scripts]
+steam-showcase-studio = "steam_showcase_studio.studio:main"
+steam-showcase = "steam_showcase_studio.steam_showcase:main"
+steam-showcase-mcp = "steam_showcase_studio.mcp_server:main"
+
+[tool.setuptools]
+packages = [
+    "steam_showcase_studio",
+    "steam_showcase_studio.core",
+    "steam_showcase_studio.custom_effects",
+]
+include-package-data = true
+
+[tool.setuptools.package-dir]
+"steam_showcase_studio" = "scripts"
+"steam_showcase_studio.core" = "scripts/core"
+"steam_showcase_studio.custom_effects" = "scripts/custom_effects"
+
+[tool.setuptools.package-data]
+"steam_showcase_studio" = ["studio_ui.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 140
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E402", "E501"]

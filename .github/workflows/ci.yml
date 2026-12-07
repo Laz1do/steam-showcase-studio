@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: python -m pip install ruff
+
+      - name: Repository hygiene check (no __pycache__)
+        run: |
+          python -B -c "
+          import pathlib
+          pycaches = list(pathlib.Path('.').rglob('__pycache__'))
+          assert not pycaches, f'Found committed __pycache__: {pycaches}'
+          print('Hygiene OK')
+          "
+
+      - name: Run ruff static analysis
+        run: ruff check scripts tests
+
+      - name: Verify wheel packaging & bundled studio_ui.html
+        run: |
+          python -m pip install build
+          python -m build --wheel
+          python -B -c "
+          import glob, zipfile
+          wheels = glob.glob('dist/*.whl')
+          assert wheels, 'No wheel generated'
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = zf.namelist()
+              assert 'steam_showcase_studio/studio_ui.html' in names, f'Missing studio_ui.html in {names}'
+              assert not any(n.startswith('core/') for n in names), f'Top-level core collision: {names}'
+              print('Wheel verified:', wheels[0], len(names), 'entries')
+          "
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python-version: ["3.11", "3.12"]
+
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
+
+      - name: Install Playwright Chromium on Linux for UI E2E tests
+        if: runner.os == 'Linux'
+        run: python -m playwright install chromium --with-deps
+
+      - name: Run full pytest suite (unit + Playwright UI regression)
+        run: python -B -m pytest tests -v

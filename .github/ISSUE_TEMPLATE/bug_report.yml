@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a bug, upload failure, or Steam page selector change
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Linux
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_mode
+    attributes:
+      label: Launch Mode
+      options:
+        - Windows Standalone (.exe from Releases)
+        - Source (一键制作.bat / scripts/studio.py)
+        - pipx / PyPI
+        - AI Agent Skill (Antigravity / WorkBuddy / Claude Code / Cursor)
+        - MCP Server (scripts/mcp_server.py)
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Briefly describe what you expected and what actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: env_info
+    attributes:
+      label: Environment Info (`steam_showcase.py info --json`)
+      description: Paste the output of `python -B scripts/steam_showcase.py info --json` (contains no personal credentials).
+      render: json
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Logs or Diagnostic Screenshots
+      description: If a Steam upload/equip failed, please attach `upload_error.png` or `equip_error.png` generated in the output folder (remember to blur any private info).

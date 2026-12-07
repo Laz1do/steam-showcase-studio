@@ -1,0 +1,1235 @@
+#!/usr/bin/env python3
+"""Steam Animated Showcase Builder CLI.
+
+Supports:
+  - Featured Artwork Showcase (630px wide)
+  - Artwork Showcase (506 + 9 + 100 = 615px, 2-piece)
+  - Screenshot Showcase (506 + 9 + 100 = 615px, 2-piece)
+  - Workshop Showcase (766px or 774px, 5-piece with optional 100px transparent pad + height patch)
+  - Steam static/animated profile background seamless fusion + Bresenham loop sync + frosted glass
+  - Foreground cutout/blending (alpha / lighten / screen / auto-dark / chroma)
+  - Built-in seamless procedural effects + custom Python effect plugins (--custom-effect)
+  - Text/subtitle/Steam ID watermark overlay
+  - Automatic <5MB GIF compression + 0x3B->0x21 hex patch + offline Steam HTML preview
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import shutil
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+sys.dont_write_bytecode = True
+
+# Ensure local `core` package imports cleanly regardless of CWD
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from PIL import Image
+
+from core import __version__
+from core.batch import run_batch
+from core.compositor import (
+    composite_foreground_frames,
+    extract_avatar_frames,
+    extract_bg_showcase_frames,
+    fit_image_to_canvas,
+    overlay_text_and_watermark,
+    slice_frames_for_showcase,
+)
+from core.effects import (
+    BUILTIN_EFFECTS,
+    EffectContext,
+    apply_effect_pipeline,
+    discover_user_effects,
+    resolve_user_effects_dir,
+)
+from core.gif_encoder import EncodeResult, encode_steam_gif, inspect_gif_binary, patch_gif_file
+from core.media import (
+    VIDEO_EXTS,
+    apply_loop_mode,
+    find_best_loop_segment,
+    find_ffmpeg,
+    find_gifsicle,
+    load_media,
+    probe_video_info,
+    resample_clip_fps,
+    resolve_input_source,
+)
+from core.preview import generate_preview_html, generate_waterfall_overview_html
+from core.specs import DEFAULT_TARGET_MB, ShowcaseSpec, get_spec
+from core.steam_bg_resolver import is_steam_bg_page_url, resolve_steam_bg_url
+from core.uploader import (
+    check_steam_session,
+    equip_showcase_dir,
+    fetch_current_profile_background,
+    list_steam_showcase_slots,
+    login_steam_account,
+    logout_steam_account,
+    preflight_steam_upload,
+    upload_showcase_dir,
+)
+
+
+def _parse_effect_opts(kv_list: Optional[List[str]], json_str: Optional[str]) -> Dict[str, Any]:
+    params: Dict[str, Any] = {}
+    if json_str:
+        params.update(json.loads(json_str))
+    for item in kv_list or []:
+        if "=" not in item:
+            continue
+        k, v = item.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if v.lower() in ("true", "yes", "on"):
+            params[k] = True
+        elif v.lower() in ("false", "no", "off"):
+            params[k] = False
+        else:
+            try:
+                params[k] = int(v) if v.isdigit() or (v.startswith("-") and v[1:].isdigit()) else float(v)
+            except ValueError:
+                params[k] = v
+    return params
+
+
+def _encode_single_slice(
+    slice_name: str,
+    slice_frames: List[Image.Image],
+    out_dir: Path,
+    spec: ShowcaseSpec,
+    is_static_export: bool,
+    target_fps: float,
+    exact_loop_seconds: Optional[float],
+    args: argparse.Namespace,
+    locked_fps: Optional[float] = None,
+) -> EncodeResult:
+    target_bytes = int(args.target_mb * 1024 * 1024)
+    # For non-workshop/non-guide static exports, save lossless 24-bit PNG (fallback JPG if > target_mb)
+    if is_static_export and spec.key not in ("workshop", "guide"):
+        png_path = out_dir / f"{slice_name}.png"
+        im_rgb = slice_frames[0].convert("RGB")
+        im_rgb.save(png_path, format="PNG", optimize=True)
+        out_path = png_path
+        fmt_label = "PNG-24bit"
+        if out_path.stat().st_size > target_bytes:
+            jpg_path = out_dir / f"{slice_name}.jpg"
+            im_rgb.save(jpg_path, format="JPEG", quality=94, optimize=True)
+            png_path.unlink(missing_ok=True)
+            out_path = jpg_path
+            fmt_label = "JPG-94"
+        sz = out_path.stat().st_size
+        return EncodeResult(
+            path=out_path,
+            width=im_rgb.width,
+            height=im_rgb.height,
+            frame_count=1,
+            fps=0.0,
+            colors=16777216,
+            dither=fmt_label,
+            size_bytes=sz,
+            target_bytes=target_bytes,
+            tail_patched=True,
+            workshop_height_patched=False,
+            used_gifsicle=False,
+        )
+
+    gif_path = out_dir / f"{slice_name}.gif"
+    return encode_steam_gif(
+        slice_frames,
+        gif_path,
+        fps=target_fps,
+        target_mb=args.target_mb,
+        max_colors=args.max_colors,
+        exact_loop_seconds=exact_loop_seconds,
+        patch_tail=not args.no_patch,
+        workshop_height_pad=spec.workshop_height_pad if not args.no_workshop_pad else 0,
+        motion_adaptive=args.motion_adaptive,
+        motion_threshold=args.motion_threshold,
+        locked_fps=locked_fps,
+    )
+
+
+def _encode_showcase_slices(
+    frames: List[Image.Image],
+    spec: ShowcaseSpec,
+    out_dir: Path,
+    is_static_export: bool,
+    target_fps: float,
+    exact_loop_seconds: Optional[float],
+    args: argparse.Namespace,
+) -> List[EncodeResult]:
+    """Slice frames and encode all pieces (parallel multi-slice + optional cross-slice FPS lock)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sliced = slice_frames_for_showcase(frames, spec)
+    n_slices = len(spec.slices)
+    results_map: Dict[int, EncodeResult] = {}
+
+    if n_slices == 1:
+        s0 = spec.slices[0]
+        results_map[0] = _encode_single_slice(
+            s0.name, sliced[s0.name], out_dir, spec, is_static_export, target_fps, exact_loop_seconds, args
+        )
+    elif (not is_static_export) and (not args.no_lock_fps):
+        # Encode the widest/primary slice first to discover its optimal FPS,
+        # then encode all secondary slices concurrently locked to that exact FPS!
+        main_idx = max(range(n_slices), key=lambda i: spec.slices[i].width)
+        s_main = spec.slices[main_idx]
+        main_res = _encode_single_slice(
+            s_main.name, sliced[s_main.name], out_dir, spec, is_static_export, target_fps, exact_loop_seconds, args
+        )
+        results_map[main_idx] = main_res
+        lock_fps = main_res.fps if main_res.fps > 0 else target_fps
+        rest_indices = [i for i in range(n_slices) if i != main_idx]
+        if len(rest_indices) == 1:
+            idx = rest_indices[0]
+            s_cur = spec.slices[idx]
+            results_map[idx] = _encode_single_slice(
+                s_cur.name,
+                sliced[s_cur.name],
+                out_dir,
+                spec,
+                is_static_export,
+                target_fps,
+                exact_loop_seconds,
+                args,
+                locked_fps=lock_fps,
+            )
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(rest_indices))) as pool:
+                futs = {
+                    idx: pool.submit(
+                        _encode_single_slice,
+                        spec.slices[idx].name,
+                        sliced[spec.slices[idx].name],
+                        out_dir,
+                        spec,
+                        is_static_export,
+                        target_fps,
+                        exact_loop_seconds,
+                        args,
+                        lock_fps,
+                    )
+                    for idx in rest_indices
+                }
+                for idx, fut in futs.items():
+                    results_map[idx] = fut.result()
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, n_slices)) as pool:
+            futs = {
+                idx: pool.submit(
+                    _encode_single_slice,
+                    s.name,
+                    sliced[s.name],
+                    out_dir,
+                    spec,
+                    is_static_export,
+                    target_fps,
+                    exact_loop_seconds,
+                    args,
+                    None,
+                )
+                for idx, s in enumerate(spec.slices)
+            }
+            for idx, fut in futs.items():
+                results_map[idx] = fut.result()
+
+    results = [results_map[i] for i in range(n_slices)]
+    for res in results:
+        if res.fps == 0.0 and res.frame_count == 1:
+            print(f"  -> {res.path.name}: {res.width}x{res.height}, 静态 {res.dither}, {res.size_mb:.2f} MB [OK]")
+        else:
+            status = "OK" if res.within_limit else "OVER 5MB!"
+            print(
+                f"  -> {res.path.name}: {res.width}x{res.height}, {res.frame_count}帧 @ {res.fps}fps, "
+                f"{res.colors}色, {res.size_mb:.2f} MB [{status}], tail={'0x21' if res.tail_patched else '0x3B'}"
+            )
+    return results
+
+
+def cmd_build(args: argparse.Namespace) -> int:
+    if not args.input and not args.bg:
+        print("错误：必须提供 --input（主素材）或 --bg（Steam 个人资料背景）至少一项。", file=sys.stderr)
+        return 2
+
+    out_dir = Path(args.output).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir = out_dir / "_cache"
+
+    spec = get_spec(
+        args.mode,
+        artwork_gap=args.gap,
+        workshop_width=args.workshop_width,
+        workshop_pad=args.workshop_pad,
+    )
+
+    effect_names = [] if args.static else [e.strip() for e in (args.effect or "").split(",") if e.strip()]
+    custom_effects = [] if args.static else (args.custom_effect or [])
+    effect_params = _parse_effect_opts(args.effect_opt, args.effect_json)
+    wants_animation = (not args.static) and bool(
+        effect_names or custom_effects or (args.title and args.text_style in ("glow", "typewriter", "fade", "glitch"))
+    )
+    decode_max_frames = 1 if args.static else args.max_frames
+    eff_start = float(args.start or 0.0)
+    eff_duration = args.duration
+    loop_info: Optional[dict] = None
+
+    bg_preview_rel: Optional[str] = None
+    bg_is_video = False
+    avatar_preview_rel: Optional[str] = None
+    exact_loop_seconds: Optional[float] = None
+    bg_crop_info = None
+
+    # ------------------------------------------------------------------
+    # Path 1: Steam Background Seamless Alignment / Fusion (--bg)
+    # ------------------------------------------------------------------
+    auto_bg_meta = None
+    if args.bg:
+        bg_source = args.bg.strip()
+        eff_glass = args.glass
+        eff_glass_dark = args.glass_dark
+
+        if bg_source.lower() == "auto" or bg_source.lower().startswith("auto:"):
+            prof_url = bg_source[5:].strip() if bg_source.lower().startswith("auto:") else None
+            print("[1/5] 自动探测你当前 Steam 主页背景与游戏主题参数...")
+            auto_bg_meta = fetch_current_profile_background(profile_url=prof_url, proxy=args.proxy)
+            if not auto_bg_meta.get("bg_url"):
+                print("错误：当前 Steam 个人主页未检测到自定义背景（请先装备背景或手动传入 --bg 链接/文件）。", file=sys.stderr)
+                return 2
+            bg_source = auto_bg_meta["bg_url"]
+            print(
+                f"      已读取主页({auto_bg_meta.get('persona_name')}): "
+                f"{auto_bg_meta['bg_kind']} | blur={auto_bg_meta['glass_blur']}px, dark={auto_bg_meta['glass_dark']}"
+            )
+            if not args.no_auto_glass and eff_glass <= 0 and auto_bg_meta["glass_blur"] > 0:
+                eff_glass = auto_bg_meta["glass_blur"]
+                eff_glass_dark = auto_bg_meta["glass_dark"] or eff_glass_dark
+                print(f"      已自动匹配游戏主题磨砂玻璃: --glass {eff_glass} --glass-dark {eff_glass_dark}")
+        elif is_steam_bg_page_url(bg_source):
+            print(f"[1/5] 解析 Steam 商店/市场背景页面链接: {bg_source}")
+            resolved_bg = resolve_steam_bg_url(bg_source, proxy=args.proxy)
+            bg_source = resolved_bg["bg_url"]
+            print(f"      已提取高清背景直链 ({resolved_bg['bg_kind']}): {bg_source}")
+
+        print(f"[1/5] 加载 Steam 背景: {bg_source}")
+        bg_clip = load_media(
+            bg_source,
+            cache_dir=cache_dir,
+            start=eff_start,
+            duration=eff_duration,
+            fps=args.fps,
+            max_frames=decode_max_frames,
+            proxy=args.proxy,
+        )
+        if not args.static and len(bg_clip.frames) > 2 and args.loop_mode != "normal":
+            bg_clip = apply_loop_mode(bg_clip, mode=args.loop_mode, crossfade_sec=args.crossfade_sec)
+
+        # Copy background into output folder for preview.html
+        bg_ext = bg_clip.source_path.suffix.lower()
+        bg_copy = out_dir / f"_preview_bg{bg_ext}"
+        if bg_clip.source_path.resolve() != bg_copy.resolve():
+            shutil.copy2(bg_clip.source_path, bg_copy)
+        bg_preview_rel = bg_copy.name
+        bg_is_video = bg_ext in VIDEO_EXTS
+
+        # If background is animated (WebM/MP4/GIF), record exact loop duration for Bresenham sync
+        if len(bg_clip.frames) > 1:
+            exact_loop_seconds = bg_clip.duration_sec
+            target_fps = bg_clip.fps
+        else:
+            # Static background: synthesize frames if effects or animated foreground are present
+            target_fps = float(args.fps or 15.0)
+
+        frames, bg_crop_info = extract_bg_showcase_frames(
+            bg_clip,
+            spec,
+            target_height=args.height,
+            bg_x=args.bg_x,
+            bg_y=args.bg_y,
+            glass_blur=eff_glass,
+            glass_dark=eff_glass_dark,
+        )
+
+        # Optional aligned 164x164 avatar export
+        if args.with_avatar:
+            av_frames = extract_avatar_frames(bg_clip)
+            if len(av_frames) == 1:
+                av_path = out_dir / "avatar.png"
+                av_frames[0].save(av_path)
+            else:
+                av_path = out_dir / "avatar.gif"
+                encode_steam_gif(
+                    av_frames,
+                    av_path,
+                    fps=bg_clip.fps,
+                    target_mb=2.0,
+                    exact_loop_seconds=exact_loop_seconds,
+                    patch_tail=False,
+                )
+            avatar_preview_rel = av_path.name
+
+        # Composite optional foreground (--fg or --input) over the aligned background
+        fg_source = args.fg or args.input
+        if fg_source:
+            fg_start = 0.0 if (args.bg and args.fg) else eff_start
+            fg_dur = eff_duration
+            if args.auto_loop and not args.static and len(frames) == 1:
+                loop_info = find_best_loop_segment(
+                    fg_source,
+                    target_duration=eff_duration or 4.0,
+                    cache_dir=cache_dir,
+                    proxy=args.proxy,
+                )
+                fg_start = loop_info["start"]
+                fg_dur = loop_info["duration"]
+                print(
+                    f"      [自动循环] 锁定前景最佳无缝区间: {fg_start:.2f}s ~ {fg_start + fg_dur:.2f}s "
+                    f"(首尾帧差={loop_info['seam_diff']})"
+                )
+            print(f"[2/5] 加载并合成前景素材: {fg_source} (blend={args.blend})")
+            fg_clip = load_media(
+                fg_source,
+                cache_dir=cache_dir,
+                start=fg_start,
+                duration=fg_dur,
+                fps=args.fps,
+                max_width=max(spec.canvas_width * 2, 1280),
+                max_frames=decode_max_frames,
+                proxy=args.proxy,
+            )
+            if not args.static and len(fg_clip.frames) > 2 and args.loop_mode != "normal":
+                fg_clip = apply_loop_mode(fg_clip, mode=args.loop_mode, crossfade_sec=args.crossfade_sec)
+            # Expand static bg to match animated fg or requested effect loop
+            if len(frames) == 1 and len(fg_clip.frames) > 1:
+                frames = [frames[0].copy() for _ in range(len(fg_clip.frames))]
+                target_fps = fg_clip.fps
+            elif len(frames) == 1 and wants_animation:
+                n_syn = max(8, int(round((eff_duration or 4.0) * target_fps)))
+                frames = [frames[0].copy() for _ in range(n_syn)]
+            eff_lw = 0.0 if args.no_light_wrap else (
+                args.light_wrap if args.light_wrap is not None else (0.32 if args.blend in ("ai", "ai-static") else 0.0)
+            )
+            eff_hm = 0.0 if args.no_light_wrap else (
+                args.color_harmonize if args.color_harmonize is not None else (0.16 if args.blend in ("ai", "ai-static") else 0.0)
+            )
+            frames = composite_foreground_frames(
+                frames,
+                fg_clip,
+                blend=args.blend,
+                fg_scale=args.fg_scale,
+                fg_x=args.fg_x,
+                fg_y=args.fg_y,
+                fg_opacity=args.fg_opacity,
+                cutout_threshold=args.cutout_threshold,
+                allow_ai_download=True if args.download_ai_model else (False if args.no_download_ai_model else None),
+                ai_mirror=args.ai_mirror,
+                light_wrap=eff_lw,
+                color_harmonize=eff_hm,
+            )
+        elif len(frames) == 1 and wants_animation:
+            n_syn = max(8, int(round((eff_duration or 4.0) * target_fps)))
+            frames = [frames[0].copy() for _ in range(n_syn)]
+
+    # ------------------------------------------------------------------
+    # Path 2: Standalone Video / GIF / Static Image (--input)
+    # ------------------------------------------------------------------
+    else:
+        if args.auto_loop and not args.static:
+            print(f"[1/5] 自动扫描最佳无缝循环片段: {args.input}")
+            loop_info = find_best_loop_segment(
+                args.input,
+                target_duration=eff_duration or 4.0,
+                cache_dir=cache_dir,
+                proxy=args.proxy,
+            )
+            eff_start = loop_info["start"]
+            eff_duration = loop_info["duration"]
+            print(
+                f"      [自动循环] 选定黄金区间: {eff_start:.2f}s ~ {eff_start + eff_duration:.2f}s "
+                f"(首尾帧差={loop_info['seam_diff']}, 扫描={loop_info['analyzed_frames']}帧)"
+            )
+        print(f"[1/5] 加载主素材: {args.input}")
+        clip = load_media(
+            args.input,
+            cache_dir=cache_dir,
+            start=eff_start,
+            duration=eff_duration,
+            fps=args.fps,
+            max_width=max(spec.canvas_width * 2, 1280),
+            max_frames=decode_max_frames,
+            proxy=args.proxy,
+        )
+        if not args.static and len(clip.frames) > 2 and args.loop_mode != "normal":
+            clip = apply_loop_mode(clip, mode=args.loop_mode, crossfade_sec=args.crossfade_sec)
+
+        src_w, src_h = clip.frames[0].size
+        target_w = spec.canvas_width
+        if args.height and args.height > 0:
+            target_h = int(args.height)
+        else:
+            target_h = max(1, int(round(src_h * (target_w / src_w))))
+
+        if len(clip.frames) == 1:
+            target_fps = float(args.fps or 16.0)
+            n_frames = max(8, int(round((eff_duration or 4.0) * target_fps))) if wants_animation else 1
+            base_im = fit_image_to_canvas(
+                clip.frames[0],
+                target_w,
+                target_h,
+                fit=args.fit,
+                focus_x=args.focus_x,
+                focus_y=args.focus_y,
+            )
+            frames = [base_im.copy() for _ in range(n_frames)]
+        else:
+            if args.fps and args.fps > 0 and clip.source_kind in ("gif", "webp", "apng"):
+                clip = resample_clip_fps(clip, args.fps, max_frames=args.max_frames)
+            target_fps = clip.fps
+            frames = [
+                fit_image_to_canvas(
+                    f,
+                    target_w,
+                    target_h,
+                    fit=args.fit,
+                    focus_x=args.focus_x,
+                    focus_y=args.focus_y,
+                )
+                for f in clip.frames
+            ]
+
+        # Optional secondary foreground overlay (--fg)
+        if args.fg:
+            print(f"[2/5] 叠加前景素材: {args.fg} (blend={args.blend})")
+            fg_clip = load_media(
+                args.fg,
+                cache_dir=cache_dir,
+                max_width=max(spec.canvas_width * 2, 1280),
+                max_frames=args.max_frames,
+                proxy=args.proxy,
+            )
+            if len(frames) == 1 and len(fg_clip.frames) > 1:
+                frames = [frames[0].copy() for _ in range(len(fg_clip.frames))]
+                target_fps = fg_clip.fps
+            eff_lw = 0.0 if args.no_light_wrap else (
+                args.light_wrap if args.light_wrap is not None else (0.32 if args.blend in ("ai", "ai-static") else 0.0)
+            )
+            eff_hm = 0.0 if args.no_light_wrap else (
+                args.color_harmonize if args.color_harmonize is not None else (0.16 if args.blend in ("ai", "ai-static") else 0.0)
+            )
+            frames = composite_foreground_frames(
+                frames,
+                fg_clip,
+                blend=args.blend,
+                fg_scale=args.fg_scale,
+                fg_x=args.fg_x,
+                fg_y=args.fg_y,
+                fg_opacity=args.fg_opacity,
+                cutout_threshold=args.cutout_threshold,
+                allow_ai_download=True if args.download_ai_model else (False if args.no_download_ai_model else None),
+                ai_mirror=args.ai_mirror,
+                light_wrap=eff_lw,
+                color_harmonize=eff_hm,
+            )
+
+    # ------------------------------------------------------------------
+    # Step 3: Procedural & Custom Effects + Text / Watermark
+    # ------------------------------------------------------------------
+    cw, ch = frames[0].size
+    if effect_names or custom_effects:
+        print(f"[3/5] 应用动态特效: builtin={effect_names}, custom={custom_effects}")
+        ctx = EffectContext(
+            width=cw,
+            height=ch,
+            fps=target_fps,
+            duration=len(frames) / max(0.1, target_fps),
+            spec=spec,
+            params=effect_params,
+        )
+        frames = apply_effect_pipeline(frames, effect_names, ctx, custom_effects)
+    else:
+        print("[3/5] 无额外特效，跳过特效渲染")
+
+    if args.title or args.subtitle or args.watermark:
+        frames = overlay_text_and_watermark(
+            frames,
+            title=args.title,
+            subtitle=args.subtitle,
+            watermark=args.watermark,
+            text_style=args.text_style,
+            text_pos=args.text_pos,
+            text_color=args.text_color,
+            glow_color=args.glow_color,
+            font_path=args.font,
+            title_size=args.title_size,
+            spec=spec,
+        )
+
+    # ------------------------------------------------------------------
+    # Step 4: Slice + Static PNG or Auto <5MB Parallel GIF Encoding + Hex Patching
+    # ------------------------------------------------------------------
+    is_static_export = args.static or (len(frames) == 1)
+    if is_static_export and len(frames) > 1:
+        frames = [frames[0]]
+    wf_rows = max(1, int(args.waterfall_rows or 1))
+    wf_gap = max(0, int(args.waterfall_gap if args.waterfall_gap is not None else 66))
+
+    # Always enforce exact centisecond loop sync across multi-piece showcases so panels never drift!
+    if exact_loop_seconds is None and (len(spec.slices) > 1 or wf_rows > 1) and len(frames) > 1:
+        exact_loop_seconds = len(frames) / max(0.1, target_fps)
+
+    if wf_rows > 1:
+        if ch <= wf_gap * (wf_rows - 1) + wf_rows * 24:
+            raise ValueError(
+                f"画布高度 ({ch}px) 不足以切分为 {wf_rows} 排瀑布流（间距 {wf_gap}px），请提高 --height 或使用更高竖图。"
+            )
+        row_h = (ch - wf_gap * (wf_rows - 1)) // wf_rows
+        print(
+            f"[4/5] 多展柜瀑布流切片 ({wf_rows} 排 × 每排 {cw}x{row_h}px, 间距扣除={wf_gap}px, "
+            f"模式={spec.key}, 上限={args.target_mb:.2f} MB)..."
+        )
+        all_results: List[EncodeResult] = []
+        row_summaries: List[dict] = []
+        for r_idx in range(wf_rows):
+            y0 = r_idx * (row_h + wf_gap)
+            row_frames = [f.crop((0, y0, cw, y0 + row_h)) for f in frames]
+            subdir = f"row_{r_idx + 1}"
+            row_dir = out_dir / subdir
+            print(f"  [第 {r_idx + 1}/{wf_rows} 排 -> {subdir}/] Y={y0}..{y0 + row_h}")
+            row_res = _encode_showcase_slices(
+                row_frames, spec, row_dir, is_static_export, target_fps, exact_loop_seconds, args
+            )
+            generate_preview_html(
+                out_dir=row_dir,
+                spec=spec,
+                results=row_res,
+                profile_name=args.profile_name,
+                extra_meta={"waterfall_row": r_idx + 1, "waterfall_rows": wf_rows, "waterfall_gap": wf_gap},
+            )
+            row_mf = json.loads((row_dir / "manifest.json").read_text(encoding="utf-8"))
+            row_summaries.append({"row_index": r_idx + 1, "subdir": subdir, "files": row_mf["files"]})
+            all_results.extend(row_res)
+
+        preview_path = generate_waterfall_overview_html(
+            out_dir=out_dir,
+            spec=spec,
+            rows=row_summaries,
+            gap_px=wf_gap,
+            profile_name=args.profile_name,
+        )
+        root_manifest = {
+            "mode": spec.key,
+            "title": f"{spec.title_zh} · {wf_rows}排瀑布流",
+            "canvas_width": spec.canvas_width,
+            "gap": spec.gap,
+            "waterfall_rows": wf_rows,
+            "waterfall_gap": wf_gap,
+            "rows": row_summaries,
+            "files": [
+                {**f, "name": f"{row['subdir']}/{f['name']}"}
+                for row in row_summaries
+                for f in row["files"]
+            ],
+            "extra": {"loop_mode": args.loop_mode, "auto_loop": loop_info},
+        }
+        (out_dir / "manifest.json").write_text(json.dumps(root_manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"[5/5] 完成！{wf_rows} 排瀑布流预览页已生成: {preview_path}")
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir, ignore_errors=True)
+        args._json_data = {
+            "out_dir": str(out_dir),
+            "preview_html": str(preview_path),
+            "manifest": root_manifest,
+        }
+        return 0 if all(r.within_limit for r in all_results) else 1
+
+    print(
+        f"[4/5] 切片与输出 (模式={spec.key}, {'静态高清' if is_static_export else '动态GIF'}, "
+        f"画布={cw}x{ch}, 上限={args.target_mb:.2f} MB)..."
+    )
+    results = _encode_showcase_slices(
+        frames, spec, out_dir, is_static_export, target_fps, exact_loop_seconds, args
+    )
+
+    # ------------------------------------------------------------------
+    # Step 5: Offline Steam Preview HTML + Upload Cheatsheet
+    # ------------------------------------------------------------------
+    preview_path = generate_preview_html(
+        out_dir=out_dir,
+        spec=spec,
+        results=results,
+        bg_rel_path=bg_preview_rel,
+        bg_is_video=bg_is_video,
+        avatar_rel_path=avatar_preview_rel,
+        profile_name=args.profile_name,
+        extra_meta={
+            "bg_crop": bg_crop_info,
+            "effects": effect_names,
+            "custom_effects": custom_effects,
+            "loop_mode": args.loop_mode,
+            "auto_loop": loop_info,
+        },
+    )
+    print(f"[5/5] 完成！预览页已生成: {preview_path}")
+    print(f"      上传指引与代码: {out_dir / 'upload_guide.txt'}")
+    if cache_dir.exists():
+        shutil.rmtree(cache_dir, ignore_errors=True)
+
+    uploaded_items = None
+    equipped_res = None
+    if any(not r.within_limit for r in results):
+        print("警告：有切片仍超过 5 MB，建议缩短 --duration、降低 --height 或手动调低 --fps。", file=sys.stderr)
+        args._json_data = {
+            "out_dir": str(out_dir),
+            "preview_html": str(preview_path),
+            "manifest": json.loads((out_dir / "manifest.json").read_text(encoding="utf-8")),
+            "error_code": "OVER_5MB",
+            "error": "有切片仍超过 Steam 5 MB 上限",
+        }
+        return 1
+
+    if args.upload or args.auto_equip:
+        print("\n[自动上传] 开始拉起 Microsoft Edge 自动上传全部切片到 Steam...")
+        uploaded_items = upload_showcase_dir(
+            out_dir=out_dir,
+            mode=spec.key,
+            blank_title=not args.keep_title,
+            custom_title=args.upload_title,
+            open_showcase_editor=not args.auto_equip,
+            keep_open_sec=0 if args.auto_equip else args.keep_open,
+            auto_equip=args.auto_equip,
+            equip_slot=args.equip_slot,
+            proxy=args.proxy,
+        )
+        eq_path = out_dir / "equipped_result.json"
+        if eq_path.exists():
+            equipped_res = json.loads(eq_path.read_text(encoding="utf-8"))
+
+    args._json_data = {
+        "out_dir": str(out_dir),
+        "preview_html": str(preview_path),
+        "manifest": json.loads((out_dir / "manifest.json").read_text(encoding="utf-8")),
+        "uploaded": uploaded_items,
+        "equipped": equipped_res,
+    }
+    return 0
+
+
+def cmd_batch(args: argparse.Namespace) -> int:
+    defaults: Dict[str, Any] = {
+        "mode": args.mode,
+        "static": args.static,
+        "blend": args.blend,
+        "bg": args.bg,
+        "start": args.start if args.start else None,
+        "duration": args.duration,
+        "loop_mode": args.loop_mode,
+        "auto_loop": args.auto_loop,
+        "fps": args.fps,
+        "height": args.height,
+        "effect": args.effect or None,
+        "custom_effect": args.custom_effect,
+        "motion_adaptive": args.motion_adaptive,
+        "light_wrap": args.light_wrap,
+        "color_harmonize": args.color_harmonize,
+        "no_light_wrap": args.no_light_wrap,
+        "target_mb": args.target_mb,
+    }
+    summary = run_batch(
+        source=Path(args.source),
+        out_root=Path(args.output),
+        defaults=defaults,
+        run_single_build=lambda sub_argv: main(sub_argv),
+    )
+    args._json_data = summary
+    return 0 if summary["failed"] == 0 else 1
+
+
+def cmd_upload(args: argparse.Namespace) -> int:
+    if args.preflight:
+        pf = preflight_steam_upload(out_dir=Path(args.dir), proxy=args.proxy)
+        if not pf["ok"]:
+            args._json_data = pf
+            if not args.json:
+                print(json.dumps(pf, ensure_ascii=False, indent=2), file=sys.stderr)
+            return 1
+    items = upload_showcase_dir(
+        out_dir=Path(args.dir),
+        mode=args.mode,
+        blank_title=not args.keep_title,
+        custom_title=args.upload_title,
+        open_showcase_editor=not args.no_editor and not args.auto_equip,
+        keep_open_sec=0 if args.auto_equip else args.keep_open,
+        headless=True if args.headless else None,
+        auto_equip=args.auto_equip,
+        equip_slot=args.equip_slot,
+        proxy=args.proxy,
+    )
+    eq_path = Path(args.dir).resolve() / "equipped_result.json"
+    args._json_data = {
+        "dir": str(Path(args.dir).resolve()),
+        "items": items,
+        "equipped": json.loads(eq_path.read_text(encoding="utf-8")) if eq_path.exists() else None,
+    }
+    return 0
+
+
+def cmd_equip(args: argparse.Namespace) -> int:
+    res = equip_showcase_dir(
+        out_dir=Path(args.dir),
+        mode=args.mode,
+        equip_slot=args.equip_slot,
+        dry_run=args.dry_run,
+        proxy=args.proxy,
+    )
+    args._json_data = res
+    if not args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_fetch_bg(args: argparse.Namespace) -> int:
+    if args.profile_url and is_steam_bg_page_url(args.profile_url):
+        info = resolve_steam_bg_url(args.profile_url, proxy=args.proxy)
+    else:
+        info = fetch_current_profile_background(profile_url=args.profile_url, proxy=args.proxy)
+    if args.out and info.get("bg_url"):
+        dst_dir = Path(args.out).resolve()
+        saved = resolve_input_source(info["bg_url"], dst_dir, proxy=args.proxy)
+        info["downloaded_path"] = str(saved)
+    args._json_data = info
+    if not args.json:
+        print(json.dumps(info, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_preflight(args: argparse.Namespace) -> int:
+    out_dir = Path(args.dir) if args.dir else None
+    res = preflight_steam_upload(
+        out_dir=out_dir,
+        proxy=args.proxy,
+        check_network=not args.no_network,
+    )
+    args._json_data = res
+    if not args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0 if res["ok"] else 1
+
+
+def cmd_slots(args: argparse.Namespace) -> int:
+    res = list_steam_showcase_slots(proxy=args.proxy)
+    args._json_data = res
+    if not args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_cutout(args: argparse.Namespace) -> int:
+    from core.ai_cutout import cutout_anime_image
+
+    src = Path(args.input).resolve()
+    if not src.exists():
+        raise FileNotFoundError(f"找不到图片: {src}")
+    out_path = Path(args.output).resolve() if args.output else src.with_name(f"{src.stem}_cutout.png")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    allow_dl = True if args.download_ai_model else (False if args.no_download_ai_model else None)
+    with Image.open(src) as im:
+        res = cutout_anime_image(
+            im,
+            feather=args.feather,
+            threshold_cut=args.threshold,
+            allow_download=allow_dl,
+            mirror=args.ai_mirror,
+        )
+        res.save(out_path)
+    args._json_data = {
+        "input": str(src),
+        "output": str(out_path),
+        "width": res.width,
+        "height": res.height,
+    }
+    print(f"AI 动漫抠图完成: {out_path} ({res.width}x{res.height})")
+    return 0
+
+
+def cmd_download_model(args: argparse.Namespace) -> int:
+    from core.ai_cutout import ensure_model
+
+    path = ensure_model(allow_download=True, mirror=args.mirror)
+    args._json_data = {"model_path": str(path)}
+    print(f"模型已就绪: {path}")
+    return 0
+
+
+def cmd_check_login(args: argparse.Namespace) -> int:
+    res = check_steam_session(proxy=args.proxy)
+    args._json_data = res
+    if not args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_login(args: argparse.Namespace) -> int:
+    res = login_steam_account(force_relogin=args.force, proxy=args.proxy)
+    args._json_data = res
+    if not args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_logout(args: argparse.Namespace) -> int:
+    res = logout_steam_account()
+    args._json_data = res
+    if not args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_patch(args: argparse.Namespace) -> int:
+    entries = []
+    for raw in args.files:
+        p = Path(raw)
+        if not p.exists():
+            print(f"跳过不存在的文件: {p}", file=sys.stderr)
+            continue
+        if args.action == "inspect":
+            info = inspect_gif_binary(p)
+        else:
+            info = patch_gif_file(p, mode=args.action, logical_height=args.height)
+        entries.append(info)
+        if not args.json:
+            print(json.dumps(info, ensure_ascii=False))
+    args._json_data = {"action": args.action, "files": entries}
+    return 0
+
+
+def cmd_info(args: argparse.Namespace) -> int:
+    from core.ai_cutout import find_existing_model
+
+    model_p = find_existing_model()
+    env_info: Dict[str, Any] = {
+        "version": __version__,
+        "python": sys.version.split()[0],
+        "ffmpeg": None,
+        "gifsicle": find_gifsicle(),
+        "ai_model": str(model_p) if model_p else None,
+        "effects_dir": str(resolve_user_effects_dir()),
+        "user_effects": discover_user_effects(),
+    }
+    try:
+        env_info["ffmpeg"] = find_ffmpeg()
+    except Exception as e:
+        env_info["ffmpeg_error"] = str(e)
+
+    if args.file:
+        p = Path(args.file)
+        if p.suffix.lower() == ".gif":
+            env_info["media"] = inspect_gif_binary(p)
+        elif p.suffix.lower() in VIDEO_EXTS:
+            env_info["media"] = probe_video_info(p)
+        else:
+            with Image.open(p) as im:
+                env_info["media"] = {"width": im.width, "height": im.height, "mode": im.mode, "format": im.format}
+    args._json_data = env_info
+    if not args.json:
+        print(json.dumps(env_info, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_list_effects(args: argparse.Namespace) -> int:
+    builtin_list = [
+        {"id": name, "doc": (fn.__doc__ or "").strip().splitlines()[0]}
+        for name, fn in BUILTIN_EFFECTS.items()
+    ]
+    user_list = discover_user_effects()
+    args._json_data = {
+        "builtin": builtin_list,
+        "user_effects": user_list,
+        "effects_dir": str(resolve_user_effects_dir()),
+    }
+    if not args.json:
+        print("内置无缝循环动态特效 (--effect 支持逗号串联多个):")
+        for item in builtin_list:
+            print(f"  - {item['id']:10s}: {item['doc']}")
+        if user_list:
+            print(f"\n用户热加载特效目录 ({resolve_user_effects_dir()}):")
+            for u in user_list:
+                print(f"  - {u['id']:14s}: {u['name']} — {u['desc']}")
+        print("\n自定义特效插件: 将 *.py 放入 ~/.steam-showcase/effects/ 自动热加载，或使用 --custom-effect <路径>。")
+    return 0
+
+
+def _classify_error(exc: BaseException) -> Tuple[str, str]:
+    msg = str(exc)
+    if "[NEED_USER_CONFIRM]" in msg:
+        return "NEED_USER_CONFIRM", msg
+    if "[MODEL_NOT_DOWNLOADED]" in msg:
+        return "MODEL_NOT_DOWNLOADED", msg
+    if isinstance(exc, FileNotFoundError):
+        return "FILE_NOT_FOUND", msg
+    if isinstance(exc, ValueError):
+        return "INVALID_ARGUMENT", msg
+    if "登录" in msg and ("过期" in msg or "未保存" in msg or "尚未登录" in msg):
+        return "LOGIN_REQUIRED", msg
+    if isinstance(exc, TimeoutError):
+        return "TIMEOUT", msg
+    return "RUNTIME_ERROR", msg
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                        help="输出严格结构化 JSON（供 AI Agent / 外部脚本零正则解析）")
+    common.add_argument("--proxy", default=None,
+                        help="可选：HTTP/SOCKS 代理地址（如 http://127.0.0.1:7890；留空自动继承系统代理，传 none 强制直连）")
+
+    p = argparse.ArgumentParser(description="Steam 动态展柜全自动定制工具")
+    p.add_argument("--json", action="store_true", default=False,
+                   help="输出严格结构化 JSON（供 AI Agent / 外部脚本零正则解析）")
+    p.add_argument("--version", action="version", version=f"steam-showcase-studio {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    # build
+    b = sub.add_parser("build", parents=[common], help="制作 Steam 动态展柜（切图/融合/特效/压制<5MB/修补/预览）")
+    b.add_argument("-m", "--mode", choices=["featured", "artwork", "screenshot", "workshop", "guide"], default="featured",
+                   help="展柜类型: featured(630px) / artwork(506+9+100) / screenshot / workshop(766px 5格) / guide(612px 4格)")
+    b.add_argument("-i", "--input", help="主素材路径或 URL（视频/GIF/WebP/APNG/静态图）")
+    b.add_argument("--bg", help="Steam 个人资料背景（支持 auto、点数商店链接、社区市场链接、直链 URL 或本地文件）")
+    b.add_argument("--fg", help="前景叠加素材路径或 URL（透明立绘/黑底角色/动图）")
+    b.add_argument("-o", "--output", required=True, help="输出目录")
+
+    # Timing & sizing
+    b.add_argument("--static", action="store_true", help="导出静态展柜（非动态；艺术/精选输出无损 24-bit PNG）")
+    b.add_argument("--start", type=float, default=0.0, help="视频/GIF 起始时间（秒）")
+    b.add_argument("--duration", type=float, default=None, help="截取时长或静态图动效循环时长（秒）")
+    b.add_argument("--loop-mode", choices=["normal", "crossfade", "pingpong"], default="normal",
+                   help="循环无缝处理模式: normal(默认) / crossfade(首尾叠化无缝) / pingpong(往返无缝)")
+    b.add_argument("--crossfade-sec", type=float, default=0.5, help="crossfade 首尾叠化时长（秒，默认 0.5）")
+    b.add_argument("--auto-loop", action="store_true", help="自动扫描长视频并锁定首尾最相近的黄金无缝循环片段")
+    b.add_argument("--fps", type=float, default=None, help="目标帧率（默认视频保留<=30fps，动效16fps）")
+    b.add_argument("--max-frames", type=int, default=300, help="解码最大帧数上限")
+    b.add_argument("--height", type=int, default=None, help="展柜高度（像素，不填则按原图比例或背景高度）")
+    b.add_argument("--fit", choices=["cover", "contain", "stretch"], default="cover", help="素材缩放填充策略")
+    b.add_argument("--focus-x", type=float, default=0.5, help="cover 裁剪水平焦点 0.0(左)~1.0(右)")
+    b.add_argument("--focus-y", type=float, default=0.5, help="cover 裁剪垂直焦点 0.0(上)~1.0(下)")
+    b.add_argument("--gap", type=int, default=None, help="双联展柜缝隙像素（默认 9px，旧素材可设 8px）")
+    b.add_argument("--workshop-width", type=int, choices=[766, 774], default=766, help="创意工坊画布总宽")
+    b.add_argument("--workshop-pad", type=int, default=None, help="创意工坊/指南底部透明防裁切高度（默认 100px）")
+    b.add_argument("--no-workshop-pad", action="store_true", help="禁用 100px 底部透明填充")
+    b.add_argument("--waterfall-rows", type=int, default=1, help="多展柜垂直瀑布流排数（>=2 时自动竖向切分为多组展柜）")
+    b.add_argument("--waterfall-gap", type=int, default=66, help="多展柜瀑布流每排之间扣除的 Steam 标题栏与间距像素（默认 66px）")
+
+    # Background fusion options
+    b.add_argument("--bg-x", type=int, default=None, help="手动指定背景裁切起点 X（默认 1920 图为 495）")
+    b.add_argument("--bg-y", type=int, default=None, help="手动指定背景裁切起点 Y（默认 256）")
+    b.add_argument("--glass", type=float, default=0.0, help="模拟游戏主题磨砂玻璃模糊半径（--bg auto 时自动检测）")
+    b.add_argument("--glass-dark", type=float, default=0.30, help="磨砂玻璃暗化系数（默认 0.30）")
+    b.add_argument("--no-auto-glass", action="store_true", help="--bg auto 时不自动套用主页游戏主题磨砂玻璃")
+    b.add_argument("--with-avatar", action="store_true", help="从背景同步裁出对齐的 164x164 头像")
+
+    # Foreground cutout & placement + Light Wrap & Color Harmonization
+    b.add_argument("--blend", choices=["alpha", "lighten", "screen", "auto-dark", "ai", "ai-static"], default="alpha",
+                   help="前景混合/抠图方式（推荐 ai / ai-static 做动漫 AI 精准抠图）")
+    b.add_argument("--fg-scale", type=float, default=1.0, help="前景缩放比例")
+    b.add_argument("--fg-x", type=float, default=0.5, help="前景水平位置 0.0~1.0")
+    b.add_argument("--fg-y", type=float, default=0.5, help="前景垂直位置 0.0~1.0")
+    b.add_argument("--fg-opacity", type=float, default=1.0, help="前景不透明度 0.0~1.0")
+    b.add_argument("--cutout-threshold", type=int, default=32, help="auto-dark 暗底抠图亮度阈值")
+    b.add_argument("--light-wrap", type=float, default=None,
+                   help="抠图边缘环境光包裹强度 0.0~1.0（AI 抠图默认自动 0.32，消除贴纸感）")
+    b.add_argument("--color-harmonize", type=float, default=None,
+                   help="前景环境色温融合强度 0.0~0.6（AI 抠图默认自动 0.16）")
+    b.add_argument("--no-light-wrap", action="store_true", help="禁用 AI 抠图自动边缘环境光融合与色温匹配")
+    b.add_argument("--download-ai-model", action="store_true", help="本地缺少 isnet-anime.onnx 时允许自动下载（国内镜像兜底）")
+    b.add_argument("--no-download-ai-model", action="store_true", help="禁止自动下载 AI 抠图模型")
+    b.add_argument("--ai-mirror", choices=["auto", "hf-mirror", "gh-proxy", "github"], default="auto",
+                   help="AI 模型下载源（默认 auto: hf-mirror → gh-proxy → GitHub）")
+
+    # Effects & custom effects
+    b.add_argument("--effect", default="", help="内置特效列表，逗号分隔，如 breathe,particles,glow,frame")
+    b.add_argument("--effect-opt", action="append", help="特效键值参数，如 --effect-opt particles_style=sakura")
+    b.add_argument("--effect-json", help="特效参数 JSON 字符串")
+    b.add_argument("--custom-effect", action="append", help="自定义特效 Python 脚本路径或热加载插件名（可多次传入串联）")
+
+    # Text & watermark
+    b.add_argument("--title", help="主标题文字（支持中英文）")
+    b.add_argument("--subtitle", help="副标题文字")
+    b.add_argument("--watermark", help="底部/侧栏 Steam ID 水印")
+    b.add_argument("--text-style", choices=["static", "glow", "typewriter", "fade", "glitch"], default="glow")
+    b.add_argument("--text-pos", choices=["top", "center", "bottom", "bottom-left", "bottom-right"], default="bottom")
+    b.add_argument("--text-color", default="#ffffff", help="主文字颜色 HEX")
+    b.add_argument("--glow-color", default="#66c0f4", help="文字辉光颜色 HEX")
+    b.add_argument("--font", help="自定义 TTF/TTC/OTF 字体文件路径")
+    b.add_argument("--title-size", type=int, default=None, help="主标题字号（像素）")
+    b.add_argument("--profile-name", default="Steam Player", help="预览页中显示的昵称")
+
+    # Encoding & patching
+    b.add_argument("--target-mb", type=float, default=DEFAULT_TARGET_MB, help="单文件目标上限 MB（默认 4.90 <= 5.0）")
+    b.add_argument("--max-colors", type=int, default=256, help="最大调色盘色数 24~256")
+    b.add_argument("--motion-adaptive", action="store_true",
+                   help="开启运动自适应变帧延迟（静止段合并为长延迟帧，动作段保留高帧率）")
+    b.add_argument("--motion-threshold", type=float, default=5.5, help="运动自适应静止帧合并阈值（默认 5.5）")
+    b.add_argument("--no-lock-fps", action="store_true",
+                   help="禁用多切片统一帧率锁（默认先压制主片并锁定其余切片同帧率防接缝错拍）")
+    b.add_argument("--no-patch", action="store_true", help="跳过 GIF 尾字节 0x3B->0x21 修补")
+    b.add_argument("--upload", action="store_true", help="生成完毕后自动拉起 Edge 零 F12 批量上传到 Steam")
+    b.add_argument("--auto-equip", action="store_true", help="上传完成后自动装进 Steam 展柜并保存（真正 0 点击！）")
+    b.add_argument("--equip-slot", type=int, default=None, help="指定装配到第几个展柜槽位（1 起算，默认自动复用同类型槽位或首个空位）")
+    b.add_argument("--upload-title", default=None, help="上传到 Steam 时使用的作品标题（默认空白隐藏标题）")
+    b.add_argument("--keep-title", action="store_true", help="不使用空白标题脚本")
+    b.add_argument("--keep-open", type=int, default=180, help="上传完成后展柜编辑页保持打开秒数（默认 180）")
+    b.set_defaults(func=cmd_build)
+
+    # batch
+    bt = sub.add_parser("batch", parents=[common], help="批量处理整个素材文件夹或 batch.json 并生成统一总览页")
+    bt.add_argument("source", help="素材文件夹路径或 batch.json 配置文件路径")
+    bt.add_argument("-o", "--output", required=True, help="批量总输出目录")
+    bt.add_argument("-m", "--mode", choices=["featured", "artwork", "screenshot", "workshop", "guide"], default="artwork")
+    bt.add_argument("--static", action="store_true")
+    bt.add_argument("--bg", default=None)
+    bt.add_argument("--blend", choices=["alpha", "lighten", "screen", "auto-dark", "ai", "ai-static"], default=None)
+    bt.add_argument("--start", type=float, default=0.0)
+    bt.add_argument("--duration", type=float, default=None)
+    bt.add_argument("--loop-mode", choices=["normal", "crossfade", "pingpong"], default="normal")
+    bt.add_argument("--auto-loop", action="store_true")
+    bt.add_argument("--fps", type=float, default=None)
+    bt.add_argument("--height", type=int, default=None)
+    bt.add_argument("--effect", default="")
+    bt.add_argument("--custom-effect", action="append")
+    bt.add_argument("--motion-adaptive", action="store_true")
+    bt.add_argument("--light-wrap", type=float, default=None)
+    bt.add_argument("--color-harmonize", type=float, default=None)
+    bt.add_argument("--no-light-wrap", action="store_true")
+    bt.add_argument("--target-mb", type=float, default=DEFAULT_TARGET_MB)
+    bt.set_defaults(func=cmd_batch)
+
+    # upload
+    up = sub.add_parser("upload", parents=[common], help="零 F12 全自动批量上传已生成的展柜目录到 Steam（Edge 持久登录）")
+    up.add_argument("dir", help="包含 manifest.json / GIF 切片的输出目录")
+    up.add_argument("-m", "--mode", choices=["featured", "artwork", "screenshot", "workshop", "guide"], default=None,
+                    help="覆盖 manifest.json 中的展柜类型")
+    up.add_argument("--upload-title", default=None, help="自定义作品标题（默认空白隐藏标题）")
+    up.add_argument("--keep-title", action="store_true", help="不使用空白标题脚本")
+    up.add_argument("--no-editor", action="store_true", help="上传完后不自动打开 Steam 展柜编辑页")
+    up.add_argument("--keep-open", type=int, default=180, help="上传完后浏览器窗口保持打开秒数（默认 180）")
+    up.add_argument("--headless", action="store_true", help="强制静默无头模式上传（需已保存登录态）")
+    up.add_argument("--auto-equip", action="store_true", help="上传完后自动装进 Steam 展柜并保存")
+    up.add_argument("--equip-slot", type=int, default=None, help="指定装配到第几个展柜槽位（1 起算）")
+    up.add_argument("--preflight", action="store_true", help="上传前先执行连通性、登录态、槽位与 5MB 体积预检")
+    up.set_defaults(func=cmd_upload)
+
+    # equip
+    eq = sub.add_parser("equip", parents=[common], help="将 uploaded_items.json 中已上传的作品自动装进 Steam 展柜并保存")
+    eq.add_argument("dir", help="包含 uploaded_items.json 的输出目录")
+    eq.add_argument("-m", "--mode", choices=["featured", "artwork", "screenshot", "workshop", "guide"], default=None)
+    eq.add_argument("--equip-slot", type=int, default=None, help="指定装配到第几个展柜槽位（1 起算，默认复用同类型或首个空位）")
+    eq.add_argument("--dry-run", action="store_true", help="仅探测目标展柜槽位，不写入也不保存")
+    eq.set_defaults(func=cmd_equip)
+
+    # preflight & slots
+    pf = sub.add_parser("preflight", parents=[common], help="上传前环境与切片体检（代理/Steam连通性/登录态/槽位/体积<=5MB）")
+    pf.add_argument("dir", nargs="?", default=None, help="可选：待上传的展柜输出目录")
+    pf.add_argument("--no-network", action="store_true", help="仅离线检查本地文件，不检测 Steam 网络连通性")
+    pf.set_defaults(func=cmd_preflight)
+
+    sl = sub.add_parser("slots", parents=[common], help="列出当前登录 Steam 账号的所有展柜槽位及已装配类型")
+    sl.set_defaults(func=cmd_slots)
+
+    # fetch-bg
+    fb = sub.add_parser("fetch-bg", parents=[common], help="自动探测并可选下载你当前 Steam 主页的动态/静态背景与磨砂玻璃参数")
+    fb.add_argument("profile_url", nargs="?", default=None, help="可选：Steam 主页链接（默认读取当前登录账号）")
+    fb.add_argument("-o", "--out", default=None, help="可选：顺便把背景文件下载到该目录")
+    fb.set_defaults(func=cmd_fetch_bg)
+
+    # cutout
+    co = sub.add_parser("cutout", parents=[common], help="使用本地 isnet-anime AI 模型对动漫角色图片一键抠图导出透明 PNG")
+    co.add_argument("input", help="输入图片路径")
+    co.add_argument("-o", "--output", default=None, help="输出透明 PNG 路径")
+    co.add_argument("--feather", type=float, default=0.5, help="边缘羽化像素（默认 0.5）")
+    co.add_argument("--threshold", type=float, default=0.05, help="背景雾化裁除阈值（默认 0.05）")
+    co.add_argument("--download-ai-model", action="store_true", help="缺失模型时允许自动下载")
+    co.add_argument("--no-download-ai-model", action="store_true", help="禁止自动下载模型")
+    co.add_argument("--ai-mirror", choices=["auto", "hf-mirror", "gh-proxy", "github"], default="auto")
+    co.set_defaults(func=cmd_cutout)
+
+    # download-model
+    dm = sub.add_parser("download-model", parents=[common], help="主动下载 isnet-anime.onnx 动漫抠图模型（内置国内镜像兜底 + MD5 校验）")
+    dm.add_argument("--mirror", choices=["auto", "hf-mirror", "gh-proxy", "github"], default="auto",
+                    help="下载源（默认 auto: hf-mirror → gh-proxy → GitHub）")
+    dm.set_defaults(func=cmd_download_model)
+
+    # check-login
+    cl = sub.add_parser("check-login", parents=[common], help="静默检查本地 Steam 登录态是否有效")
+    cl.set_defaults(func=cmd_check_login)
+
+    # login / logout
+    lg = sub.add_parser("login", parents=[common], help="弹出 Edge 窗口登录或切换 Steam 账号并保存本地登录态")
+    lg.add_argument("--force", action="store_true", help="先清除旧登录态再重新登录（用于切换账号）")
+    lg.set_defaults(func=cmd_login)
+
+    lo = sub.add_parser("logout", parents=[common], help="退出当前 Steam 账号并清理本地登录缓存")
+    lo.set_defaults(func=cmd_logout)
+
+    # patch
+    pt = sub.add_parser("patch", parents=[common], help="检查、修补(0x3B->0x21)或还原(0x21->0x3B) GIF 尾字节")
+    pt.add_argument("action", choices=["inspect", "patch", "restore"])
+    pt.add_argument("files", nargs="+", help="一个或多个 GIF 文件路径")
+    pt.add_argument("--height", type=int, default=None, help="可选：重写 GIF 逻辑屏高度（像素）")
+    pt.set_defaults(func=cmd_patch)
+
+    # info
+    inf = sub.add_parser("info", parents=[common], help="检查本机环境或媒体文件规格")
+    inf.add_argument("file", nargs="?", help="可选：待检测的视频/GIF/图片路径")
+    inf.set_defaults(func=cmd_info)
+
+    # list-effects
+    le = sub.add_parser("list-effects", parents=[common], help="列出所有内置动态特效与用户热加载插件")
+    le.set_defaults(func=cmd_list_effects)
+
+    return p
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    want_json = bool(getattr(args, "json", False))
+    args._json_data = None
+
+    if not want_json:
+        return int(args.func(args))
+
+    # In --json mode, send all human progress logs to stderr so stdout stays 100% pure JSON
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            rc = int(args.func(args))
+        payload: Dict[str, Any] = {
+            "ok": rc == 0,
+            "command": args.command,
+            "version": __version__,
+            "data": args._json_data,
+        }
+        if rc != 0:
+            d = args._json_data if isinstance(args._json_data, dict) else {}
+            payload["error_code"] = d.get("error_code", "COMMAND_FAILED")
+            payload["error"] = d.get("error", f"Command exited with status {rc}")
+        print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
+        return rc
+    except Exception as exc:
+        code, msg = _classify_error(exc)
+        err_payload = {
+            "ok": False,
+            "command": args.command,
+            "version": __version__,
+            "error_code": code,
+            "error": msg,
+        }
+        print(json.dumps(err_payload, ensure_ascii=False, indent=2), flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

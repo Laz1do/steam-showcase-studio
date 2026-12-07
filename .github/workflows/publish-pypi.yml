@@ -1,0 +1,54 @@
+name: Publish to PyPI
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/steam-showcase-studio
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+
+      - name: Verify wheel contents and install smoke test
+        run: |
+          python -B -c "
+          import glob, zipfile
+          whl = glob.glob('dist/*.whl')[0]
+          with zipfile.ZipFile(whl) as zf:
+              names = zf.namelist()
+              assert 'steam_showcase_studio/studio_ui.html' in names, 'studio_ui.html missing from wheel'
+              assert not any(n.startswith('core/') for n in names), 'unexpected top-level core/ in wheel'
+              print('Verified wheel:', whl)
+          "
+          python -m venv /tmp/verify-venv
+          /tmp/verify-venv/bin/pip install dist/*.whl
+          /tmp/verify-venv/bin/steam-showcase info --json
+
+      - name: Publish distribution to PyPI
+        if: (startsWith(github.ref, 'refs/tags/v') && vars.ENABLE_PYPI == 'true') || github.event_name == 'workflow_dispatch'
+        uses: pypa/gh-action-pypi-publish@release/v1

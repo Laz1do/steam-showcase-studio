@@ -1,0 +1,492 @@
+"""Compositor: Steam background alignment, frosted glass, foreground cutout/blend, text & slicing."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from .media import MediaClip, resample_clip_to_count
+from .specs import (
+    AVATAR_OFFSET_X_FROM_CENTER,
+    AVATAR_OFFSET_Y,
+    AVATAR_SIZE,
+    ShowcaseSpec,
+    compute_bg_showcase_box,
+)
+
+
+WINDOWS_FONT_CANDIDATES = [
+    # Windows
+    r"C:\Windows\Fonts\msyhbd.ttc",   # Microsoft YaHei Bold (CJK + Latin)
+    r"C:\Windows\Fonts\msyh.ttc",     # Microsoft YaHei
+    r"C:\Windows\Fonts\simhei.ttf",   # SimHei
+    r"C:\Windows\Fonts\segoeuib.ttf", # Segoe UI Bold
+    r"C:\Windows\Fonts\arialbd.ttf",  # Arial Bold
+    r"C:\Windows\Fonts\arial.ttf",
+    # macOS
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/STHeiti Medium.ttc",
+    "/System/Library/Fonts/Helvetica.ttc",
+    # Linux
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+]
+
+
+def load_font(size: int, font_path: Optional[str] = None) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load requested TrueType/OpenType font, falling back to CJK-capable Windows system fonts."""
+    candidates = ([font_path] if font_path else []) + WINDOWS_FONT_CANDIDATES
+    for fp in candidates:
+        if fp and Path(fp).exists():
+            try:
+                return ImageFont.truetype(fp, size=max(8, int(size)))
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def parse_hex_color(color_str: str, default: Tuple[int, int, int] = (255, 255, 255)) -> Tuple[int, int, int]:
+    """Parse '#RRGGBB' or 'R,G,B' into an RGB tuple."""
+    s = color_str.strip().lstrip("#")
+    if "," in s:
+        parts = [int(p.strip()) for p in s.split(",")[:3]]
+        return (parts[0], parts[1], parts[2])
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) == 6:
+        try:
+            return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+        except ValueError:
+            pass
+    return default
+
+
+def fit_image_to_canvas(
+    img: Image.Image,
+    target_w: int,
+    target_h: int,
+    fit: str = "cover",
+    focus_x: float = 0.5,
+    focus_y: float = 0.5,
+    pad_color: Tuple[int, int, int, int] = (18, 21, 26, 255),
+) -> Image.Image:
+    """Resize/crop an RGBA image to (target_w, target_h) via cover, contain, or stretch."""
+    rgba = img.convert("RGBA")
+    src_w, src_h = rgba.size
+    if src_w == target_w and src_h == target_h:
+        return rgba.copy()
+
+    if fit == "stretch":
+        return rgba.resize((target_w, target_h), Image.Resampling.LANCZOS)
+
+    if fit == "contain":
+        scale = min(target_w / src_w, target_h / src_h)
+        nw = max(1, int(round(src_w * scale)))
+        nh = max(1, int(round(src_h * scale)))
+        resized = rgba.resize((nw, nh), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGBA", (target_w, target_h), pad_color)
+        ox = int(round((target_w - nw) * focus_x))
+        oy = int(round((target_h - nh) * focus_y))
+        canvas.alpha_composite(resized, (ox, oy))
+        return canvas
+
+    # Default: cover (scale to fill then crop around focus_x, focus_y)
+    scale = max(target_w / src_w, target_h / src_h)
+    nw = max(target_w, int(round(src_w * scale)))
+    nh = max(target_h, int(round(src_h * scale)))
+    resized = rgba.resize((nw, nh), Image.Resampling.LANCZOS)
+    ox = int(round((nw - target_w) * max(0.0, min(1.0, focus_x))))
+    oy = int(round((nh - target_h) * max(0.0, min(1.0, focus_y))))
+    return resized.crop((ox, oy, ox + target_w, oy + target_h))
+
+
+def _tile_if_repeating(frame: Image.Image) -> Image.Image:
+    """Steam 512x512 square backgrounds tile horizontally & vertically."""
+    w, h = frame.size
+    if w == h and w <= 512:
+        tiles_x = max(1, math.ceil(1920 / w))
+        tiles_y = max(1, math.ceil(1600 / h))
+        canvas = Image.new("RGBA", (w * tiles_x, h * tiles_y), (0, 0, 0, 255))
+        for ty in range(tiles_y):
+            for tx in range(tiles_x):
+                canvas.paste(frame, (tx * w, ty * h))
+        return canvas
+    return frame
+
+
+def extract_bg_showcase_frames(
+    bg_clip: MediaClip,
+    spec: ShowcaseSpec,
+    target_height: Optional[int] = None,
+    bg_x: Optional[int] = None,
+    bg_y: Optional[int] = None,
+    glass_blur: float = 0.0,
+    glass_dark: float = 0.30,
+) -> Tuple[List[Image.Image], Tuple[int, int, int, int]]:
+    """Crop the showcase window from a Steam static or animated profile background.
+
+    Applies optional frosted glass simulation (blur + dark tint) to the full frame BEFORE cropping
+    to prevent dark border artifacts and match Steam game-theme translucent panels.
+    """
+    sample = _tile_if_repeating(bg_clip.frames[0])
+    bg_w, bg_h = sample.size
+    x, y, crop_w, avail_h = compute_bg_showcase_box(bg_w, bg_h, spec, bg_x=bg_x, bg_y=bg_y)
+
+    if target_height is not None and target_height > 0:
+        if spec.key == "workshop":
+            # Map requested workshop canvas height back to 630px profile scale
+            scale_ratio = spec.canvas_width / max(1, crop_w)
+            crop_h = max(1, min(avail_h, int(round(target_height / scale_ratio))))
+        else:
+            crop_h = max(1, min(avail_h, target_height))
+    else:
+        crop_h = min(avail_h, 800)
+
+    out_frames: List[Image.Image] = []
+    out_w = spec.canvas_width
+    out_h = target_height if (target_height and target_height > 0) else (
+        int(round(crop_h * (spec.canvas_width / crop_w))) if spec.key == "workshop" else crop_h
+    )
+
+    for raw in bg_clip.frames:
+        f = _tile_if_repeating(raw.convert("RGBA"))
+        if glass_blur > 0:
+            f = f.filter(ImageFilter.GaussianBlur(radius=glass_blur))
+            if glass_dark > 0:
+                arr = np.asarray(f, dtype=np.float32)
+                arr[..., :3] *= max(0.0, 1.0 - glass_dark)
+                f = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode="RGBA")
+        cropped = f.crop((x, y, x + crop_w, y + crop_h))
+        if cropped.size != (out_w, out_h):
+            cropped = cropped.resize((out_w, out_h), Image.Resampling.LANCZOS)
+        out_frames.append(cropped)
+
+    return out_frames, (x, y, crop_w, crop_h)
+
+
+def extract_avatar_frames(bg_clip: MediaClip, bg_x_override: Optional[int] = None) -> List[Image.Image]:
+    """Extract the aligned 164x164 Steam avatar from a profile background."""
+    sample = _tile_if_repeating(bg_clip.frames[0])
+    bg_w, bg_h = sample.size
+    ax = (bg_w // 2 + AVATAR_OFFSET_X_FROM_CENTER) if bg_x_override is None else bg_x_override
+    ay = AVATAR_OFFSET_Y
+    ax = max(0, min(ax, max(0, bg_w - AVATAR_SIZE)))
+    ay = max(0, min(ay, max(0, bg_h - AVATAR_SIZE)))
+    return [
+        _tile_if_repeating(f.convert("RGBA")).crop((ax, ay, ax + AVATAR_SIZE, ay + AVATAR_SIZE))
+        for f in bg_clip.frames
+    ]
+
+
+def _apply_cutout(
+    fg_rgba: Image.Image,
+    blend: str,
+    threshold: int = 32,
+) -> Image.Image:
+    """Optional simple dark-background luminance cutout on a foreground frame."""
+    if blend == "auto-dark":
+        arr = np.asarray(fg_rgba.convert("RGBA"), dtype=np.float32).copy()
+        luma = 0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]
+        lo = max(1.0, threshold * 0.65)
+        hi = max(lo + 8.0, threshold * 1.45)
+        mask = np.clip((luma - lo) / (hi - lo), 0.0, 1.0)
+        arr[..., 3] = arr[..., 3] * mask
+        return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode="RGBA")
+    return fg_rgba.convert("RGBA")
+
+
+def _apply_light_wrap_and_harmonize(
+    bg_im: Image.Image,
+    fg_arr: np.ndarray,
+    alpha: np.ndarray,
+    light_wrap: float = 0.0,
+    color_harmonize: float = 0.0,
+) -> np.ndarray:
+    """Apply subtle ambient edge light wrap (2-4px) & background color temperature harmonization.
+
+    Eliminates the flat 'pasted sticker' look when compositing AI cutouts onto Steam profile backgrounds.
+    """
+    fg_rgb = fg_arr[..., :3].copy()
+    bg_arr = np.asarray(bg_im.convert("RGB"), dtype=np.float32)
+    a2d = alpha[..., 0]
+    fg_mask = a2d > 0.25
+
+    # 1. Gentle color temperature harmonization toward the background region behind the character
+    if color_harmonize > 0.001 and np.any(fg_mask):
+        h_strength = max(0.0, min(0.6, float(color_harmonize)))
+        bg_region = bg_arr[fg_mask]
+        bg_mean = bg_region.mean(axis=0)  # (3,)
+        bg_lum = float(np.mean(bg_mean))
+        if bg_lum > 10.0:
+            # Normalized chromatic tint clamped safely so skin tones stay natural
+            tint_gain = np.clip(bg_mean / bg_lum, 0.80, 1.22)
+            # Gentle luminance pull toward ambient mood
+            fg_lum = float(np.mean(fg_rgb[fg_mask]))
+            lum_ratio = np.clip((bg_lum + 55.0) / max(fg_lum + 55.0, 20.0), 0.86, 1.12)
+            harmonized = np.clip(fg_rgb * tint_gain * lum_ratio, 0.0, 255.0)
+            fg_rgb = fg_rgb * (1.0 - h_strength) + harmonized * h_strength
+
+    # 2. Ambient light wrap (soft 2-4px silhouette rim colored by blurred Steam background)
+    if light_wrap > 0.001 and np.any(fg_mask):
+        lw = max(0.0, min(1.0, float(light_wrap)))
+        alpha_img = Image.fromarray(np.clip(a2d * 255.0, 0, 255).astype(np.uint8), mode="L")
+        # Eroded interior alpha via MinFilter(5) + soft blur -> crisp 2-4px interior rim band
+        eroded = alpha_img.filter(ImageFilter.MinFilter(size=5)).filter(ImageFilter.GaussianBlur(radius=1.8))
+        eroded_arr = np.asarray(eroded, dtype=np.float32) / 255.0
+        rim = np.clip(a2d - eroded_arr, 0.0, 1.0)[..., None]
+
+        bg_blur = np.asarray(bg_im.convert("RGB").filter(ImageFilter.GaussianBlur(radius=6.0)), dtype=np.float32)
+        # Soft screen-tinted wrap preserves highlight detail without washing out dark linework
+        screen_wrap = 255.0 - (255.0 - fg_rgb) * (255.0 - bg_blur) / 255.0
+        blended_edge = 0.55 * bg_blur + 0.45 * screen_wrap
+        wrap_w = np.clip(rim * lw * 1.35, 0.0, 0.85)
+        fg_rgb = fg_rgb * (1.0 - wrap_w) + blended_edge * wrap_w
+
+    return fg_rgb
+
+
+def composite_foreground_frames(
+    bg_frames: List[Image.Image],
+    fg_clip: MediaClip,
+    blend: str = "alpha",
+    fg_scale: float = 1.0,
+    fg_x: float = 0.5,
+    fg_y: float = 0.5,
+    fg_opacity: float = 1.0,
+    cutout_threshold: int = 32,
+    allow_ai_download: Optional[bool] = None,
+    ai_mirror: str = "auto",
+    light_wrap: float = 0.0,
+    color_harmonize: float = 0.0,
+) -> List[Image.Image]:
+    """Composite a static or animated foreground over showcase background frames.
+
+    Supported `blend` modes:
+      - alpha: standard RGBA alpha compositing
+      - lighten / screen: bright-on-dark blend
+      - auto-dark: luminance dark-background cutout
+      - ai: local `isnet-anime` neural network cutout (per-frame for animated fg, once for static fg)
+      - ai-static: `isnet-anime` mask predicted once on frame 0 and reused across all frames
+    """
+    n = len(bg_frames)
+    cw, ch = bg_frames[0].size
+    fg_seq = resample_clip_to_count(fg_clip, n)
+
+    # Run neural anime cutout ONCE before frame scaling/compositing if requested
+    if blend in ("ai", "ai-static"):
+        from .ai_cutout import cutout_anime_frames
+
+        if len(fg_clip.frames) == 1:
+            cut_single = cutout_anime_frames(
+                [fg_clip.frames[0]],
+                static_mask=True,
+                allow_download=allow_ai_download,
+                mirror=ai_mirror,
+            )[0]
+            fg_seq = [cut_single for _ in range(n)]
+        else:
+            fg_seq = cutout_anime_frames(
+                fg_seq,
+                static_mask=(blend == "ai-static"),
+                allow_download=allow_ai_download,
+                mirror=ai_mirror,
+            )
+
+    # Compute scaled foreground size (fg_scale=1.0 fits cleanly inside canvas width/height)
+    fw0, fh0 = fg_seq[0].size
+    base_fit = min(cw / fw0, ch / fh0)
+    tw = max(1, int(round(fw0 * base_fit * fg_scale)))
+    th = max(1, int(round(fh0 * base_fit * fg_scale)))
+
+    # Placement: fg_x, fg_y in [0..1] align within canvas (0.5, 0.5 = centered)
+    ox = int(round((cw - tw) * fg_x))
+    oy = int(round((ch - th) * fg_y))
+
+    out: List[Image.Image] = []
+    for bg_im, fg_im in zip(bg_frames, fg_seq):
+        fg_resized = fg_im.convert("RGBA").resize((tw, th), Image.Resampling.LANCZOS)
+        if blend == "auto-dark":
+            fg_resized = _apply_cutout(fg_resized, blend, cutout_threshold)
+
+        # Place fg onto a full canvas-sized RGBA buffer
+        fg_layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        fg_layer.paste(fg_resized, (ox, oy))
+
+        bg_arr = np.asarray(bg_im.convert("RGBA"), dtype=np.float32)
+        fg_arr = np.asarray(fg_layer, dtype=np.float32)
+        alpha = (fg_arr[..., 3:4] / 255.0) * max(0.0, min(1.0, fg_opacity))
+
+        if (light_wrap > 0 or color_harmonize > 0) and blend not in ("lighten", "screen"):
+            fg_rgb = _apply_light_wrap_and_harmonize(
+                bg_im, fg_arr, alpha, light_wrap=light_wrap, color_harmonize=color_harmonize
+            )
+        else:
+            fg_rgb = fg_arr[..., :3]
+
+        if blend == "lighten":
+            # Black disappears; brighter pixels shine over animated background
+            blended_rgb = np.maximum(bg_arr[..., :3], fg_rgb)
+            rgb = bg_arr[..., :3] * (1.0 - alpha) + blended_rgb * alpha
+        elif blend == "screen":
+            screened = 255.0 - (255.0 - bg_arr[..., :3]) * (255.0 - fg_rgb) / 255.0
+            rgb = bg_arr[..., :3] * (1.0 - alpha) + screened * alpha
+        else:
+            # alpha / auto-dark / ai / ai-static
+            rgb = bg_arr[..., :3] * (1.0 - alpha) + fg_rgb * alpha
+
+        res = np.concatenate([np.clip(rgb, 0, 255), np.full((ch, cw, 1), 255.0)], axis=-1).astype(np.uint8)
+        out.append(Image.fromarray(res, mode="RGBA"))
+
+    return out
+
+
+def overlay_text_and_watermark(
+    frames: List[Image.Image],
+    title: Optional[str] = None,
+    subtitle: Optional[str] = None,
+    watermark: Optional[str] = None,
+    text_style: str = "glow",
+    text_pos: str = "bottom",
+    text_color: str = "#ffffff",
+    glow_color: str = "#66c0f4",
+    font_path: Optional[str] = None,
+    title_size: Optional[int] = None,
+    spec: Optional[ShowcaseSpec] = None,
+) -> List[Image.Image]:
+    """Render title, subtitle, and subtle Steam ID watermark onto showcase frames."""
+    if not title and not subtitle and not watermark:
+        return frames
+
+    n = len(frames)
+    w, h = frames[0].size
+    t_rgb = parse_hex_color(text_color, (255, 255, 255))
+    g_rgb = parse_hex_color(glow_color, (102, 192, 244))
+
+    # For 2-piece artwork showcase, center primary text inside the 506px main column rather than across the 9px gap
+    text_box_w = spec.slices[0].width if (spec and spec.key in ("artwork", "screenshot")) else w
+    t_size = title_size or max(20, int(round(text_box_w * 0.068)))
+    sub_size = max(14, int(round(t_size * 0.52)))
+    wm_size = max(11, int(round(w * 0.020)))
+
+    f_title = load_font(t_size, font_path)
+    f_sub = load_font(sub_size, font_path)
+    f_wm = load_font(wm_size, font_path)
+
+    out: List[Image.Image] = []
+    for idx, frame in enumerate(frames):
+        phase = idx / max(1, n)
+        pulse = 0.5 + 0.5 * math.sin(2.0 * math.pi * phase)
+
+        canvas = frame.convert("RGBA")
+        txt_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        glow_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d_txt = ImageDraw.Draw(txt_layer)
+        d_glow = ImageDraw.Draw(glow_layer)
+
+        # Determine displayed title string (for typewriter effect)
+        shown_title = title or ""
+        if title and text_style == "typewriter" and n > 1:
+            # Reveal over first 60% of loop, hold 35%, blink cursor
+            progress = min(1.0, phase / 0.60)
+            chars = max(1, int(round(len(title) * progress)))
+            cursor = "_" if (idx % max(2, n // 8) < max(1, n // 16)) else " "
+            shown_title = title[:chars] + (cursor if progress < 0.98 else "")
+
+        opacity_scale = 1.0
+        if text_style == "fade":
+            opacity_scale = 0.55 + 0.45 * pulse
+
+        alpha_main = int(round(245 * opacity_scale))
+        alpha_sub = int(round(210 * opacity_scale))
+        alpha_glow = int(round((110 + 110 * pulse) * opacity_scale)) if text_style == "glow" else int(round(120 * opacity_scale))
+
+        if shown_title or subtitle:
+            # Measure block height
+            lines: List[Tuple[str, ImageFont.ImageFont, int]] = []
+            if shown_title:
+                lines.append((shown_title, f_title, alpha_main))
+            if subtitle:
+                lines.append((subtitle, f_sub, alpha_sub))
+
+            bboxes = [d_txt.textbbox((0, 0), s, font=fnt) for s, fnt, _ in lines]
+            heights = [b[3] - b[1] for b in bboxes]
+            widths = [b[2] - b[0] for b in bboxes]
+            line_gap = max(6, int(t_size * 0.28))
+            total_h = sum(heights) + line_gap * max(0, len(lines) - 1)
+
+            margin_x = 24
+            margin_y = max(28, int(h * 0.06))
+            if text_pos == "top":
+                cur_y = margin_y
+            elif text_pos == "center":
+                cur_y = (h - total_h) // 2
+            else:  # bottom / bottom-left / bottom-right
+                cur_y = h - total_h - margin_y - (18 if watermark else 0)
+
+            for (s, fnt, a_val), tw, th in zip(lines, widths, heights):
+                if text_pos == "bottom-left":
+                    tx = margin_x
+                elif text_pos == "bottom-right":
+                    tx = max(margin_x, text_box_w - tw - margin_x)
+                else:
+                    tx = (text_box_w - tw) // 2
+
+                # Soft shadow / glow
+                if text_style == "glitch" and (idx % max(5, n // 4) == 0):
+                    d_txt.text((tx - 3, cur_y), s, font=fnt, fill=(255, 50, 120, alpha_main))
+                    d_txt.text((tx + 3, cur_y), s, font=fnt, fill=(40, 230, 255, alpha_main))
+                else:
+                    d_glow.text((tx, cur_y), s, font=fnt, fill=(*g_rgb, alpha_glow))
+                    # Dark crisp outline for readability over bright scenes
+                    for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1), (0, 2)):
+                        d_txt.text((tx + dx, cur_y + dy), s, font=fnt, fill=(0, 0, 0, int(a_val * 0.72)))
+
+                d_txt.text((tx, cur_y), s, font=fnt, fill=(*t_rgb, a_val))
+                cur_y += th + line_gap
+
+        if watermark:
+            wb = d_txt.textbbox((0, 0), watermark, font=f_wm)
+            ww, wh = wb[2] - wb[0], wb[3] - wb[1]
+            wx = max(10, (text_box_w - ww) // 2)
+            wy = h - wh - 10
+            d_txt.text((wx + 1, wy + 1), watermark, font=f_wm, fill=(0, 0, 0, 150))
+            d_txt.text((wx, wy), watermark, font=f_wm, fill=(235, 240, 250, 170))
+
+            # Optional vertical watermark on 100px side panel for 2-piece showcases
+            if spec and spec.key in ("artwork", "screenshot") and len(spec.slices) >= 2:
+                side = spec.slices[1]
+                wm_img = Image.new("RGBA", (ww + 8, wh + 8), (0, 0, 0, 0))
+                dw = ImageDraw.Draw(wm_img)
+                dw.text((5, 5), watermark, font=f_wm, fill=(0, 0, 0, 130))
+                dw.text((4, 4), watermark, font=f_wm, fill=(235, 240, 250, 150))
+                rot = wm_img.rotate(90, expand=True)
+                rx = side.x + (side.width - rot.width) // 2
+                ry = max(12, h - rot.height - 14)
+                txt_layer.alpha_composite(rot, (rx, ry))
+
+        if text_style in ("glow", "fade", "typewriter", "static"):
+            glow_blur = glow_layer.filter(ImageFilter.GaussianBlur(radius=6 if text_style == "glow" else 3))
+            canvas = Image.alpha_composite(canvas, glow_blur)
+        canvas = Image.alpha_composite(canvas, txt_layer)
+        out.append(canvas)
+
+    return out
+
+
+def slice_frames_for_showcase(frames: List[Image.Image], spec: ShowcaseSpec) -> Dict[str, List[Image.Image]]:
+    """Slice full-canvas frames into the exact Steam showcase pieces defined in `spec`."""
+    cw, ch = frames[0].size
+    if cw != spec.canvas_width:
+        raise ValueError(f"画布宽度 {cw}px 与展柜 {spec.key} 所需宽度 {spec.canvas_width}px 不一致")
+
+    result: Dict[str, List[Image.Image]] = {s.name: [] for s in spec.slices}
+    for f in frames:
+        for s in spec.slices:
+            result[s.name].append(f.crop((s.x, 0, s.x + s.width, ch)))
+    return result
