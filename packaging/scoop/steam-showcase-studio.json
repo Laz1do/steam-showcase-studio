@@ -6,7 +6,7 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/Laz1do/steam-showcase-studio/releases/download/v1.0.2/SteamShowcaseStudio-win64.exe",
-            "hash": "REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS"
+            "hash": "950622f57bd6602f3b9b9547443ceaa8c6cb6c59fccca3ddeaf77b468a011c8d"
         }
     },
     "bin": [

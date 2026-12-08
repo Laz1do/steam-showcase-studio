@@ -94,8 +94,9 @@ class TestWorkbenchUIE2E(unittest.TestCase):
 
                     page.goto(url, wait_until="networkidle")
 
-                    # 1. Verify hot-loaded custom effect rendered into #fx-grid
+                    # 1. Verify hot-loaded custom effect rendered into #fx-grid (wait for async /api/init)
                     custom_btn = page.locator("#fx-grid .fx-custom:has-text('TestFX')")
+                    custom_btn.wait_for(state="visible", timeout=8000)
                     self.assertEqual(custom_btn.count(), 1)
 
                     # 2. Verify 4-language i18n switcher (en -> ja -> ru -> zh)
