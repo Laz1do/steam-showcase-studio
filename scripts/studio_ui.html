@@ -2320,7 +2320,13 @@ async function doSteamLogout() {
       return;
     }
     if (data.steam) state.steam = data.steam;
-    showToast('已退出 Steam 账号');
+    state.steamBgPreview = null;
+    state.steamSlots = [];
+    const slotSel = document.getElementById('opt-equip-slot');
+    if (slotSel) slotSel.innerHTML = `<option value="">${t('slot_auto')}</option>`;
+    const bgLayer = document.getElementById('slice-bg-layer');
+    if (bgLayer) { bgLayer.innerHTML = ''; delete bgLayer.dataset.src; bgLayer.classList.remove('active'); }
+    showToast(state.lang === 'zh' ? '已退出 Steam 账号' : 'Signed out of Steam');
   } catch (_) {
     showToast('退出登录请求失败');
   } finally {
@@ -2415,9 +2421,7 @@ function syncAiStaticVisibility() {
 bindSeg('anim-seg', val => {
   state.anim = val;
   document.getElementById('dynamic-area').classList.toggle('hidden', val === 'static');
-  document.getElementById('anim-hint').textContent = val === 'static'
-    ? '单帧高清模式：艺术/精选导出无损 24-bit 原色 PNG'
-    : '动态输出 ≤5MB 补丁 GIF；静态输出无损 24-bit 原色 PNG';
+  document.getElementById('anim-hint').textContent = val === 'static' ? t('anim_hint_st') : t('anim_hint_dyn');
   syncAiStaticVisibility();
   updatePrimaryCta();
 });
@@ -2752,8 +2756,8 @@ function setImportedMedia(info) {
   state.filePath = info.path;
   state.mediaInfo = info;
 
-  const kindZh = info.kind === 'video' ? '视频素材' : (info.kind === 'gif' ? 'GIF 动图' : '静态图片');
-  document.getElementById('hero-eyebrow').textContent = `${kindZh} · 已导入`;
+  const kindLabel = info.kind === 'video' ? t('kind_video') : (info.kind === 'gif' ? t('kind_gif') : t('kind_image'));
+  document.getElementById('hero-eyebrow').textContent = `${kindLabel} · ${t('imported_tag')}`;
   document.getElementById('hero-title').textContent = info.name;
   let sub = `${info.width} × ${info.height} px`;
   if (info.duration) sub += ` · ${info.duration.toFixed(2)} 秒`;
@@ -2859,7 +2863,7 @@ async function startBuild() {
   const cancelBtn = document.getElementById('btn-cancel-job');
   cancelBtn.style.display = 'inline-flex';
   cancelBtn.disabled = false;
-  cancelBtn.textContent = '中止任务';
+  cancelBtn.textContent = t('btn_cancel');
   document.getElementById('log-view').textContent = '正在启动处理流水线...\n';
   openLogSheet();
 

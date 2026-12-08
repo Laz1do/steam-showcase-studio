@@ -223,7 +223,7 @@ def parse_ffmpeg_probe_stderr(stderr: str) -> dict:
             continue
 
         if in_video_stream:
-            m_dm = re.search(r"displaymatrix:\s*rotation\s+of\s+(-?\d+(?:\.\d+)?)\s*degrees", line, re.IGNORECASE)
+            m_dm = re.search(r"display\s*matrix:\s*rotation\s+of\s+(-?\d+(?:\.\d+)?)\s*degrees", line, re.IGNORECASE)
             if m_dm:
                 rotation = float(m_dm.group(1))
             else:

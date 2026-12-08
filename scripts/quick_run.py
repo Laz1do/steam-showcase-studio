@@ -9,9 +9,16 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
+for _stream in (sys.stdout, sys.stderr):
+    if _stream is not None and hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 CLI_PATH = SCRIPT_DIR / "steam_showcase.py"
-MEDIA_EXTS = {".mp4", ".webm", ".mov", ".mkv", ".avi", ".gif", ".png", ".jpg", ".jpeg", ".webp"}
+MEDIA_EXTS = {".mp4", ".webm", ".mov", ".mkv", ".avi", ".gif", ".png", ".apng", ".jpg", ".jpeg", ".webp"}
 STATIC_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
@@ -57,8 +64,9 @@ def main() -> int:
     print("  [2] 精选艺术展柜（单张 630px 完整大图）")
     print("  [3] 创意工坊展柜（766px 均分 5 格拼接）")
     print("  [4] 屏幕截图展柜（双联 506 + 9 + 100）")
-    mode = {"1": "artwork", "2": "featured", "3": "workshop", "4": "screenshot"}.get(
-        input("请选择 [1-4，默认 1]: ").strip() or "1", "artwork"
+    print("  [5] 指南展柜（612px 均分 4 格拼接）")
+    mode = {"1": "artwork", "2": "featured", "3": "workshop", "4": "screenshot", "5": "guide"}.get(
+        input("请选择 [1-5，默认 1]: ").strip() or "1", "artwork"
     )
 
     # 2. 是否动态

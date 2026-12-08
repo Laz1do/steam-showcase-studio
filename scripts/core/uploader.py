@@ -215,12 +215,12 @@ def _extract_steam_identity(page, fallback_steamid: Optional[str] = None) -> Dic
         ident["profile_url"] = f"https://steamcommunity.com/profiles/{fallback_steamid}/"
     return ident
 
-# Steam `profile_showcase[]` <select> values
+# Steam `profile_showcase[]` <select> values (verified live on steamcommunity.com/my/edit/showcases)
 SHOWCASE_TYPE_IDS: Dict[str, str] = {
     "screenshot": "7",
-    "guide": "10",
     "workshop": "12",
     "artwork": "13",
+    "guide": "16",
     "featured": "22",
 }
 
@@ -275,6 +275,12 @@ def _launch_persistent_edge(p, profile_dir: Path, headless: bool, proxy: Optiona
             return p.chromium.launch_persistent_context(**kwargs)
         except Exception as e:
             last_err = e
+    err_str = str(last_err or "")
+    if any(k in err_str.lower() for k in ("singleton", "existing browser", "in use", "target page, context or browser has been closed")):
+        raise RuntimeError(
+            "Edge 登录配置目录正被另一个浏览器窗口占用，请先关闭已弹出的 Steam 登录/上传 Edge 窗口后重试。"
+            f"\n原始错误: {err_str}"
+        )
     raise RuntimeError(f"无法启动浏览器 (Edge/Chrome): {last_err}")
 
 
@@ -484,7 +490,7 @@ def _equip_on_page(
                     value: sel.value,
                     purchaseid: pidEl ? pidEl.value : '0',
                     label: sel.options[sel.selectedIndex]?.text?.trim() || '',
-                    hasTargetOption: Array.from(sel.options).some(o => o.value === '13' || o.value === '22' || o.value === '12' || o.value === '7'),
+                    hasTargetOption: Array.from(sel.options).some(o => ['7', '12', '13', '16', '22'].includes(o.value)),
                 };
             });
         }""",
@@ -808,6 +814,11 @@ def upload_showcase_dir(
 
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if int(manifest.get("waterfall_rows") or 1) > 1 and auto_equip:
+            raise ValueError(
+                "多展柜瀑布流目录包含多个独立展柜排（row_1/、row_2/…），请对每个 row_N 子目录分别执行 "
+                "`upload row_N --auto-equip --equip-slot N` 装配到各自槽位。"
+            )
         mode = mode or manifest.get("mode", "artwork")
         for entry in manifest.get("files", []):
             p = out_dir / entry["name"]

@@ -35,7 +35,7 @@ from core.steam_bg_resolver import (
     parse_market_listing_html,
     parse_points_shop_api_response,
 )
-from core.uploader import _parse_steam_login_secure_cookie, preflight_steam_upload
+from core.uploader import SHOWCASE_TYPE_IDS, _parse_steam_login_secure_cookie, preflight_steam_upload
 
 
 class TestMediaDecodeAndLoops(unittest.TestCase):
@@ -64,6 +64,17 @@ class TestMediaDecodeAndLoops(unittest.TestCase):
         info2 = parse_ffmpeg_probe_stderr(stderr_sdr10)
         self.assertEqual((info2["width"], info2["height"]), (1920, 1080))
         self.assertFalse(info2["is_hdr"])
+
+        # FFmpeg 8+ prints two-word "Display Matrix: rotation of 90.00 degrees"
+        stderr_ff8 = (
+            "  Duration: 00:00:03.00\n"
+            "  Stream #0:0[0x1](und): Video: h264 (High), yuv420p(progressive), 640x360, 30 fps\n"
+            "    Side data:\n"
+            "      Display Matrix: rotation of 90.00 degrees\n"
+        )
+        info3 = parse_ffmpeg_probe_stderr(stderr_ff8)
+        self.assertEqual((info3["width"], info3["height"]), (360, 640))
+        self.assertEqual(info3["rotation"], 90.0)
 
     def test_animated_webp_multiframe_decode(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -139,6 +150,7 @@ class TestGuideWaterfallParallelAndResolver(unittest.TestCase):
         self.assertEqual(spec.workshop_height_pad, 100)
         self.assertIn("file_type", spec.console_js)
         self.assertIn("9", spec.console_js)
+        self.assertEqual(SHOWCASE_TYPE_IDS["guide"], "16")
 
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / "banner.png"

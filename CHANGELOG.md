@@ -4,6 +4,14 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-08
+
+### Fixed
+- **FFmpeg 8+ Vertical Video Rotation**: Updated `parse_ffmpeg_probe_stderr()` regex to match both FFmpeg 4–7 (`displaymatrix:`) and FFmpeg 8+ (`Display Matrix:`) side data, verified against real rotated MP4 raw + scaled decoding.
+- **Steam Guide Showcase Auto-Equip ID**: Verified live on `steamcommunity.com/my/edit/showcases` and corrected `SHOWCASE_TYPE_IDS["guide"]` from `"10"` (Review Showcase) to `"16"` (My Guide Showcase).
+- **Edge Profile Concurrency & Logout Cleanup**: Serialized Steam-Edge build jobs against `STEAM_LOCK` to prevent `SingletonLock` collisions during background session/slot/BG checks, cleared cached BG previews & slot dropdowns on logout, and added clear guidance when a waterfall directory is passed to `upload --auto-equip`.
+- **Workbench i18n & Terminal Wizard Parity**: Eliminated residual hardcoded Chinese labels when importing files or switching motion/static in EN/JA/RU modes, and updated `quick_run.py` with Guide mode, `.apng`, and UTF-8 Windows console handling.
+
 ## [1.0.1] - 2026-12-08
 
 ### Fixed

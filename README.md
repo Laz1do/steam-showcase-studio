@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>简体中文</strong> · <a href="./README_EN.md">English</a><br>
-  <code>v1.0.0</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.2</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
 > 一站式 **Steam 个人资料展柜定制工具 + MCP Server + 跨平台 AI Agent Skill**（支持 4 国语言极简网页工作台、Windows 免安装单文件版、`pipx` 一键运行，以及 Antigravity、WorkBuddy / DeepSeek、Claude Code、Cursor 等 Agent 平台）。

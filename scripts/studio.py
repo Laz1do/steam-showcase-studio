@@ -430,6 +430,18 @@ def _finalize_job_outputs(job: Dict[str, Any], out_dir: Path) -> None:
         job["equipped"] = json.loads(eq.read_text(encoding="utf-8"))
 
 
+def _cli_uses_steam_edge(cli_argv: list[str]) -> bool:
+    """Return True if this CLI invocation will launch Playwright Edge against edge_profile."""
+    if "--upload" in cli_argv or "--auto-equip" in cli_argv:
+        return True
+    for i, tok in enumerate(cli_argv):
+        if tok == "--bg" and i + 1 < len(cli_argv):
+            val = cli_argv[i + 1].strip().lower()
+            if val == "auto" or val.startswith("auto:"):
+                return True
+    return False
+
+
 def run_build_job_inprocess(job_id: str, cli_argv: list[str], out_dir: Path, has_upload: bool) -> None:
     """Execute CLI build inside the current process (used by single-file .exe to avoid double PyInstaller unpack)."""
     import steam_showcase
@@ -439,8 +451,10 @@ def run_build_job_inprocess(job_id: str, cli_argv: list[str], out_dir: Path, has
     if tid is not None:
         JOB_THREADS[job_id] = tid
     stream = _JobLogStream(job, has_upload)
+    needs_steam = _cli_uses_steam_edge(cli_argv)
     try:
-        with INPROC_BUILD_LOCK:
+        steam_ctx = STEAM_LOCK if needs_steam else contextlib.nullcontext()
+        with steam_ctx, INPROC_BUILD_LOCK:
             if job.get("cancel_requested"):
                 raise _JobCancelled()
             with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
@@ -475,27 +489,33 @@ def run_build_job_inprocess(job_id: str, cli_argv: list[str], out_dir: Path, has
         JOB_THREADS.pop(job_id, None)
 
 
-def run_build_job(job_id: str, cmd: list[str], out_dir: Path, has_upload: bool) -> None:
+def run_build_job(job_id: str, cmd: list[str], out_dir: Path, has_upload: bool, needs_steam: bool = False) -> None:
     job = JOBS[job_id]
     try:
         sub_env = os.environ.copy()
         sub_env["PYTHONUTF8"] = "1"
         sub_env["PYTHONIOENCODING"] = "utf-8"
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=sub_env,
-        )
-        JOB_PROCS[job_id] = proc
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            job["logs"] += line
-            _update_job_progress(job, line, has_upload)
-        rc = proc.wait()
+        steam_ctx = STEAM_LOCK if needs_steam else contextlib.nullcontext()
+        with steam_ctx:
+            if job.get("cancel_requested"):
+                job["status"] = "cancelled"
+                job["stage"] = "任务已中止"
+                return
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=sub_env,
+            )
+            JOB_PROCS[job_id] = proc
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                job["logs"] += line
+                _update_job_progress(job, line, has_upload)
+            rc = proc.wait()
         if job.get("cancel_requested"):
             job["status"] = "cancelled"
             job["stage"] = "任务已中止"
@@ -890,6 +910,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/steam/logout":
+            global STEAM_BG_PREVIEW_CACHE
             if _has_running_job():
                 self._send_json({"error": "当前有展柜任务正在执行，请等待完成后再退出登录"}, 409)
                 return
@@ -899,6 +920,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             try:
                 with STEAM_LOCK:
                     res = logout_steam_account()
+                    STEAM_BG_PREVIEW_CACHE = None
                 STEAM_AUTH.update({
                     "busy": False,
                     "action": "logout",
@@ -955,7 +977,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     cmd = [sys.executable, "-B", "-u", str(CLI_PATH)] + cli_argv
                     t = threading.Thread(
                         target=run_build_job,
-                        args=(jid, cmd, out_dir, has_upload),
+                        args=(jid, cmd, out_dir, has_upload, _cli_uses_steam_edge(cli_argv)),
                         daemon=True,
                     )
                 t.start()

@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="./README.md">简体中文</a> · <strong>English</strong><br>
-  <code>v1.0.0</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.2</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
 > All-in-one **Steam Profile Showcase Builder, MCP Server & Cross-Platform AI Agent Skill** — featuring a 4-language local web workbench (`ZH / EN / JA / RU`), slim single-file Windows `.exe` releases, `pipx` / PyPI packaging, and drop-in integration for Antigravity, WorkBuddy (DeepSeek), Claude Code, and Cursor.
