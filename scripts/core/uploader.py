@@ -21,9 +21,11 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import unquote
 
 from .media import requests_proxies, resolve_proxy
 from .specs import STEAM_UPLOAD_URL
@@ -155,8 +157,34 @@ def read_cached_steam_session(profile_dir: Optional[Path] = None) -> Dict[str, A
     }
 
 
-def _extract_steam_identity(page) -> Dict[str, Optional[str]]:
+def _parse_steam_login_secure_cookie(cookies: List[Dict[str, Any]]) -> Optional[str]:
+    """Extract SteamID64 (or 'authenticated') when a valid `steamLoginSecure` cookie is present."""
+    # Prefer steamcommunity.com cookie; fall back to store.steampowered.com if community cookie hasn't flushed yet
+    ordered = sorted(
+        cookies,
+        key=lambda c: 0 if "steamcommunity.com" in str(c.get("domain") or "").lower() else 1,
+    )
+    for c in ordered:
+        if c.get("name") == "steamLoginSecure":
+            val = unquote(str(c.get("value") or "")).strip()
+            if val and len(val) > 20:
+                head = val.split("||", 1)[0].strip()
+                return head if head.isdigit() else "authenticated"
+    return None
+
+
+def _get_steam_login_cookie_id(context) -> Optional[str]:
+    """Read authoritative Steam login cookie directly from browser context (immune to DOM/redirect changes)."""
+    try:
+        cookies = context.cookies(["https://steamcommunity.com", "https://store.steampowered.com"])
+        return _parse_steam_login_secure_cookie(cookies)
+    except Exception:
+        return None
+
+
+def _extract_steam_identity(page, fallback_steamid: Optional[str] = None) -> Dict[str, Optional[str]]:
     """Read Steam display name, profile URL, and avatar URL from any logged-in Steam Community page."""
+    ident: Dict[str, Optional[str]] = {"account_name": None, "profile_url": None, "avatar_url": None}
     try:
         raw = page.evaluate(
             """(sel) => {
@@ -164,24 +192,28 @@ def _extract_steam_identity(page) -> Dict[str, Optional[str]]:
                 const pull = document.querySelector(sel.account_pulldown);
                 const avatarLink = document.querySelector(sel.avatar_link);
                 const avatarImg = avatarLink ? avatarLink.querySelector('img') : null;
+                const profData = window.g_rgProfileData || {};
                 const name = (persona && persona.innerText.trim())
+                    || (profData.personaname && String(profData.personaname).trim())
                     || (pull && pull.innerText.trim())
                     || '';
-                const profileUrl = avatarLink ? avatarLink.href : '';
+                const profileUrl = (avatarLink && avatarLink.href)
+                    || (profData.url && String(profData.url).trim())
+                    || (window.g_steamID ? `https://steamcommunity.com/profiles/${window.g_steamID}/` : '');
                 const avatarUrl = avatarImg ? avatarImg.src : '';
                 return { account_name: name || null, profile_url: profileUrl || null, avatar_url: avatarUrl || null };
             }""",
             STEAM_SELECTORS,
         )
         if isinstance(raw, dict):
-            return {
-                "account_name": raw.get("account_name") or None,
-                "profile_url": raw.get("profile_url") or None,
-                "avatar_url": raw.get("avatar_url") or None,
-            }
+            ident["account_name"] = raw.get("account_name") or None
+            ident["profile_url"] = raw.get("profile_url") or None
+            ident["avatar_url"] = raw.get("avatar_url") or None
     except Exception:
         pass
-    return {"account_name": None, "profile_url": None, "avatar_url": None}
+    if not ident["profile_url"] and fallback_steamid and fallback_steamid.isdigit():
+        ident["profile_url"] = f"https://steamcommunity.com/profiles/{fallback_steamid}/"
+    return ident
 
 # Steam `profile_showcase[]` <select> values
 SHOWCASE_TYPE_IDS: Dict[str, str] = {
@@ -230,7 +262,10 @@ def _launch_persistent_edge(p, profile_dir: Path, headless: bool, proxy: Optiona
                 user_data_dir=str(profile_dir),
                 headless=headless,
                 viewport={"width": 1366, "height": 900},
-                args=["--disable-blink-features=AutomationControlled"],
+                args=[
+                    "--disable-blink-features=AutomationControlled",
+                    "--disable-background-mode",
+                ],
             )
             if ch:
                 kwargs["channel"] = ch
@@ -894,8 +929,16 @@ def check_steam_session(profile_dir: Optional[Path] = None, proxy: Optional[str]
             page = context.pages[0] if context.pages else context.new_page()
             page.goto(STEAM_UPLOAD_URL, wait_until="domcontentloaded", timeout=45000)
             url = page.url
-            ok = ("edititem/767/3" in url.lower()) and (page.locator('input[type="file"]').count() > 0)
-            ident = _extract_steam_identity(page) if ok else {"account_name": None, "profile_url": None, "avatar_url": None}
+            cookie_id = _get_steam_login_cookie_id(context)
+            ok = (
+                ("edititem/767/3" in url.lower() and page.locator('input[type="file"]').count() > 0)
+                or (bool(cookie_id) and "/login" not in url.lower())
+            )
+            ident = (
+                _extract_steam_identity(page, fallback_steamid=cookie_id)
+                if ok
+                else {"account_name": None, "profile_url": None, "avatar_url": None}
+            )
             res = {
                 "logged_in": ok,
                 "verified": True,
@@ -969,6 +1012,7 @@ def login_steam_account(
     timeout_sec: int = 240,
     force_relogin: bool = False,
     proxy: Optional[str] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> dict:
     """Launch a visible Microsoft Edge window for interactive Steam login and persist the session locally."""
     if _is_isolated_windows_desktop():
@@ -985,12 +1029,46 @@ def login_steam_account(
     prev_cached = read_cached_steam_session(profile_dir=prof)
     had_valid_session = bool(prev_cached.get("logged_in") and prev_cached.get("account_name"))
 
+    def _finalize_logged_in(context, active_page, steamid_hint: Optional[str]) -> dict:
+        # Ensure cookies are flushed and pull persona name + avatar if not already visible on active_page
+        time.sleep(0.8)
+        ident = (
+            _extract_steam_identity(active_page, fallback_steamid=steamid_hint)
+            if (active_page is not None and not active_page.is_closed())
+            else {"account_name": None, "profile_url": None, "avatar_url": None}
+        )
+        if not ident.get("account_name"):
+            try:
+                p_info = active_page if (active_page is not None and not active_page.is_closed()) else context.new_page()
+                p_info.goto(PROFILE_HOME_URL, wait_until="domcontentloaded", timeout=18000)
+                time.sleep(0.8)
+                ident = _extract_steam_identity(p_info, fallback_steamid=steamid_hint)
+            except Exception:
+                pass
+        if not ident.get("profile_url") and steamid_hint and steamid_hint.isdigit():
+            ident["profile_url"] = f"https://steamcommunity.com/profiles/{steamid_hint}/"
+        res = {
+            "logged_in": True,
+            "verified": True,
+            "account_name": ident.get("account_name"),
+            "profile_url": ident.get("profile_url") or PROFILE_HOME_URL,
+            "avatar_url": ident.get("avatar_url"),
+            "profile": str(prof),
+        }
+        _save_session_meta(prof, res)
+        print(f">>> Steam 登录成功: {res.get('account_name') or '已登录'}\n", flush=True)
+        return res
+
     with sync_playwright() as p:
         context = _launch_persistent_edge(p, prof, headless=False, proxy=proxy)
         succeeded = False
         try:
             page = context.pages[0] if context.pages else context.new_page()
-            page.goto(STEAM_LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+            try:
+                page.goto(STEAM_LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+            except Exception:
+                # Even if initial navigation is slow or interrupted, keep polling in case login/cookies complete
+                pass
             try:
                 page.bring_to_front()
             except Exception:
@@ -999,37 +1077,46 @@ def login_steam_account(
 
             deadline = time.time() + timeout_sec
             while time.time() < deadline:
-                if not context.pages or page.is_closed():
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError("已取消 Steam 登录等待。")
+
+                # 1. Authoritative check: `steamLoginSecure` cookie (instant, immune to URL/tab/DOM changes!)
+                cookie_id = _get_steam_login_cookie_id(context)
+                open_pages = [pg for pg in context.pages if not pg.is_closed()]
+
+                if cookie_id:
+                    active_pg = open_pages[-1] if open_pages else None
+                    res = _finalize_logged_in(context, active_pg, cookie_id)
+                    succeeded = True
+                    return res
+
+                if not open_pages:
                     raise RuntimeError("登录窗口已关闭，未完成登录。")
 
-                try:
-                    cur_url = page.url.lower()
-                except Exception:
-                    raise RuntimeError("登录窗口已关闭，未完成登录。")
-
-                if "steamcommunity.com" in cur_url and "/login" not in cur_url:
+                # 2. Secondary DOM / JS fallback across ALL open tabs
+                for pg in open_pages:
                     try:
-                        has_account = page.locator('#account_pulldown, #global_actions a.user_avatar').count() > 0
+                        cur_url = pg.url.lower()
                     except Exception:
-                        has_account = False
-                    if has_account:
-                        # Give Steam profile/session cookies a moment to finish writing
-                        time.sleep(1.5)
-                        ident = _extract_steam_identity(page)
-                        res = {
-                            "logged_in": True,
-                            "verified": True,
-                            "account_name": ident.get("account_name"),
-                            "profile_url": ident.get("profile_url") or page.url,
-                            "avatar_url": ident.get("avatar_url"),
-                            "profile": str(prof),
-                        }
-                        _save_session_meta(prof, res)
-                        succeeded = True
-                        print(f">>> Steam 登录成功: {res.get('account_name') or '已登录'}\n", flush=True)
-                        return res
+                        continue
+                    if "steamcommunity.com" in cur_url and "/login" not in cur_url:
+                        try:
+                            has_account = bool(
+                                pg.evaluate(
+                                    """() => Boolean(
+                                        window.g_steamID
+                                        || document.querySelector('#account_pulldown, #global_actions a.user_avatar, .actual_persona_name')
+                                    )"""
+                                )
+                            )
+                        except Exception:
+                            has_account = False
+                        if has_account:
+                            res = _finalize_logged_in(context, pg, _get_steam_login_cookie_id(context))
+                            succeeded = True
+                            return res
 
-                time.sleep(1.0)
+                time.sleep(0.5)
 
             raise TimeoutError(f"等待 Steam 登录超时（>{timeout_sec} 秒），请重试。")
         finally:

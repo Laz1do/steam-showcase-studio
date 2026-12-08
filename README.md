@@ -59,7 +59,7 @@
 ## 快速开始
 
 ### 方式 A：Windows 免安装单文件版 / Scoop（推荐普通用户）
-前往 [**Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) 下载 **`SteamShowcaseStudio-win64.exe`**（已内置 Python 与 FFmpeg，单文件深度瘦身且同进程调度无二次解压），或使用 [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json) 通过 Scoop 安装，双击运行后复制终端显示的本地地址到浏览器打开即可。
+前往 [**Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) 下载 **`SteamShowcaseStudio-win64.exe`**（已内置 Python 与 FFmpeg，单文件深度瘦身且同进程调度无二次解压），或使用 [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json) 通过 Scoop 安装，双击运行后自动在浏览器打开 `http://127.0.0.1:18765/` 即可使用。
 
 > 推送 `v*` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）时，GitHub Actions 会自动跑完 `ruff` + 全部单元与 Playwright UI 测试，打包单文件 `.exe` 与 `SHA256SUMS.txt` 并发布到 Releases。
 

@@ -2059,10 +2059,11 @@ function renderSteamAccount() {
     popName.textContent = t('st_waiting');
     popSub.textContent = state.lang === 'zh' ? '请在弹出的 Microsoft Edge 窗口中扫码或输入密码' : 'Sign in inside the Microsoft Edge window';
     popRefresh.style.display = 'none';
-    popActions.appendChild(makeActionBtn(t('st_waiting'), 'btn btn-secondary', null, true));
+    const cancelLbl = state.lang === 'zh' ? '取消等待' : 'Cancel';
+    popActions.appendChild(makeActionBtn(cancelLbl, 'btn btn-secondary btn-danger-soft', () => cancelSteamLogin()));
 
     rowSub.textContent = state.lang === 'zh' ? '请在弹出的 Edge 窗口中完成扫码登录，完成后自动更新' : 'Waiting for Edge Steam sign-in window...';
-    rowActions.appendChild(makeActionBtn(t('st_waiting'), 'btn btn-secondary btn-compact', null, true));
+    rowActions.appendChild(makeActionBtn(cancelLbl, 'btn btn-secondary btn-compact btn-danger-soft', () => cancelSteamLogin()));
     return;
   }
 
@@ -2285,6 +2286,19 @@ async function pollSteamAuth() {
   } catch (_) {
     state.steamBusy = false;
     renderSteamAccount();
+  }
+}
+
+async function cancelSteamLogin() {
+  try {
+    await fetch('/api/steam/login/cancel', {
+      method: 'POST',
+      headers: postHeaders(),
+    });
+    showToast(state.lang === 'zh' ? '正在取消登录等待…' : 'Cancelling sign-in...');
+    pollSteamAuth();
+  } catch (_) {
+    showToast(state.lang === 'zh' ? '取消请求失败' : 'Cancel request failed');
   }
 }
 

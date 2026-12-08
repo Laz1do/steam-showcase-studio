@@ -56,7 +56,7 @@ class TestWorkbenchUIE2E(unittest.TestCase):
             env["PYTHONIOENCODING"] = "utf-8"
 
             proc = subprocess.Popen(
-                [sys.executable, "-B", str(REPO_ROOT / "scripts" / "studio.py"), "--port", "0"],
+                [sys.executable, "-B", str(REPO_ROOT / "scripts" / "studio.py"), "--port", "0", "--no-browser"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,

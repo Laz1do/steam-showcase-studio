@@ -87,6 +87,7 @@ ALLOWED_DIRS: Set[Path] = set()
 STEAM_BG_PREVIEW_CACHE: Optional[Dict[str, Any]] = None
 STATE_LOCK = threading.Lock()
 STEAM_LOCK = threading.Lock()
+STEAM_LOGIN_CANCEL = threading.Event()
 INPROC_BUILD_LOCK = threading.Lock()
 STEAM_AUTH: Dict[str, Any] = {
     "busy": False,
@@ -187,9 +188,10 @@ def _has_running_job() -> bool:
 
 
 def _run_steam_login(force_relogin: bool) -> None:
+    STEAM_LOGIN_CANCEL.clear()
     with STEAM_LOCK:
         try:
-            res = login_steam_account(force_relogin=force_relogin)
+            res = login_steam_account(force_relogin=force_relogin, cancel_event=STEAM_LOGIN_CANCEL)
             name = res.get("account_name") or "Steam 账号"
             STEAM_AUTH.update({
                 "busy": False,
@@ -198,7 +200,7 @@ def _run_steam_login(force_relogin: bool) -> None:
                 "message": f"已登录：{name}",
                 "result": res,
             })
-        except Exception as exc:
+        except BaseException as exc:
             STEAM_AUTH.update({
                 "busy": False,
                 "action": "login",
@@ -206,6 +208,9 @@ def _run_steam_login(force_relogin: bool) -> None:
                 "message": str(exc),
                 "result": read_cached_steam_session(),
             })
+        finally:
+            STEAM_AUTH["busy"] = False
+            STEAM_LOGIN_CANCEL.clear()
 
 
 def probe_media_summary(path: Path) -> dict:
@@ -875,6 +880,15 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "steam_auth": dict(STEAM_AUTH)})
             return
 
+        if parsed.path == "/api/steam/login/cancel":
+            STEAM_LOGIN_CANCEL.set()
+            if not STEAM_AUTH["busy"]:
+                self._send_json({"ok": True, "steam_auth": dict(STEAM_AUTH)})
+                return
+            STEAM_AUTH["message"] = "正在关闭 Steam 登录窗口..."
+            self._send_json({"ok": True, "cancelling": True, "steam_auth": dict(STEAM_AUTH)})
+            return
+
         if parsed.path == "/api/steam/logout":
             if _has_running_job():
                 self._send_json({"error": "当前有展柜任务正在执行，请等待完成后再退出登录"}, 409)
@@ -960,8 +974,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Steam 展柜可视化本地工作台")
     ap.add_argument("file", nargs="?", default=None, help="可选：启动时自动导入的素材路径")
     ap.add_argument("--port", type=int, default=None, help="指定端口（默认优先使用 18765，占用则自动分配）")
-    ap.add_argument("--open", action="store_true", help="启动后自动打开默认浏览器（默认不自动打开，由用户复制地址）")
-    ap.add_argument("--no-browser", action="store_true", help="兼容参数：不自动打开浏览器（现已为默认行为）")
+    ap.add_argument("--open", action="store_true", help="兼容参数：启动后自动打开默认浏览器（现已为默认行为）")
+    ap.add_argument("--no-browser", action="store_true", help="不自动打开浏览器（用于服务器、终端或自动化测试）")
     args = ap.parse_args(argv)
 
     _cleanup_old_staging()
@@ -983,12 +997,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     url = f"http://127.0.0.1:{port}/"
     print("================================================")
     print("  Steam 展柜工坊已启动（关闭此窗口即退出）")
-    print("  请复制下方地址到浏览器打开:")
+    print("  工作台地址:")
     print()
     print(f"  {url}")
     print()
     print("================================================", flush=True)
-    if args.open and not args.no_browser:
+    if not args.no_browser:
         webbrowser.open(url)
     try:
         server.serve_forever()

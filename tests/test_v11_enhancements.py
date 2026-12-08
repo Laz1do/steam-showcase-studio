@@ -35,7 +35,7 @@ from core.steam_bg_resolver import (
     parse_market_listing_html,
     parse_points_shop_api_response,
 )
-from core.uploader import preflight_steam_upload
+from core.uploader import _parse_steam_login_secure_cookie, preflight_steam_upload
 
 
 class TestMediaDecodeAndLoops(unittest.TestCase):
@@ -258,6 +258,15 @@ class TestGuideWaterfallParallelAndResolver(unittest.TestCase):
             bad_pf = preflight_steam_upload(out_dir=out_dir, check_network=False)
             self.assertFalse(bad_pf["ok"])
             self.assertTrue(bad_pf["errors"])
+
+    def test_steam_login_secure_cookie_parser(self) -> None:
+        self.assertIsNone(_parse_steam_login_secure_cookie([]))
+        self.assertIsNone(_parse_steam_login_secure_cookie([{"domain": "steamcommunity.com", "name": "steamLoginSecure", "value": "short"}]))
+        sid = _parse_steam_login_secure_cookie([
+            {"domain": "store.steampowered.com", "name": "steamLoginSecure", "value": "11111111111111111%7C%7Cstore_token_1234567890"},
+            {"domain": "steamcommunity.com", "name": "steamLoginSecure", "value": "76561199256696188%7C%7Ccommunity_token_1234567890"},
+        ])
+        self.assertEqual(sid, "76561199256696188")
 
 
 if __name__ == "__main__":

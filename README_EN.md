@@ -59,7 +59,7 @@ Turn any local video, GIF, or static artwork into pixel-accurate Steam profile s
 ## Quick Start
 
 ### Option A: Windows Standalone Executable / Scoop (No Python Needed)
-Download **`SteamShowcaseStudio-win64.exe`** from [**GitHub Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) (bundles Python & FFmpeg, slimmed excludes, zero double-unpack on build), or install via Scoop using [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json). Double-click to launch and copy the printed local URL into your browser.
+Download **`SteamShowcaseStudio-win64.exe`** from [**GitHub Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) (bundles Python & FFmpeg, slimmed excludes, zero double-unpack on build), or install via Scoop using [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json). Double-click to launch and automatically open `http://127.0.0.1:18765/` in your browser.
 
 ### Option B: Run from Source or `pip` / `pipx` (Python 3.10+)
 ```bash

@@ -4,6 +4,13 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-12-08
+
+### Fixed
+- **Instant Steam Login Detection**: Detect Steam sign-in directly via authoritative `steamLoginSecure` cookie + multi-tab DOM fallback (`window.g_steamID`) + `--disable-background-mode`, eliminating the bug where workbench stayed stuck in "waiting for Steam login" even after completing login.
+- **Cancel Waiting Login**: Added `POST /api/steam/login/cancel` and a one-click "Cancel" button in the workbench Steam account popover/row so login waiting can never get stuck.
+- **Auto-Open Workbench URL**: Restored automatic browser opening of `http://127.0.0.1:18765/` on `studio.py` / single-file `.exe` startup (`--no-browser` disables it for CI/headless use).
+
 ## [1.0.0] - 2026-12-07
 
 ### Added
