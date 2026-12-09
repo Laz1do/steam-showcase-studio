@@ -1475,6 +1475,26 @@
                 <label class="field-wrap"><span data-i18n="lbl_fg_y">垂直位置 (0~1)</span><input type="number" id="opt-fg-y" step="0.05" min="0" max="1" value="0.5"></label>
               </div>
 
+              <div id="ai-refine-row" style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;padding-top:2px;">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--text);">
+                  <span style="color:var(--text-2);" data-i18n="lbl_cutout_clean">发丝/残底净化</span>
+                  <select class="compact-select" id="opt-cutout-clean">
+                    <option value="0.35|0.0" selected data-i18n="clean_std">标准净化（默认）</option>
+                    <option value="0.65|0.35" data-i18n="clean_strong">强化去残底（发丝/手臂）</option>
+                    <option value="0.88|0.8" data-i18n="clean_max">强力收边（复杂动图）</option>
+                    <option value="0.0|0.0" data-i18n="clean_off">关闭净化</option>
+                  </select>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer;">
+                  <span class="switch"><input type="checkbox" id="opt-trim-fg" checked><span class="switch-track"></span></span>
+                  <span data-i18n="sw_trim_fg">自动紧裁主体（宽图防缩小）</span>
+                </label>
+                <label id="ai-temporal-wrap" style="display:none;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer;">
+                  <span class="switch"><input type="checkbox" id="opt-temporal-smooth" checked><span class="switch-track"></span></span>
+                  <span data-i18n="sw_temporal_smooth">大动作时序抗闪烁</span>
+                </label>
+              </div>
+
               <div style="display:flex;gap:20px;flex-wrap:wrap;padding-top:4px;">
                 <label style="display:inline-flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer;">
                   <span class="switch"><input type="checkbox" id="opt-auto-glass" checked><span class="switch-track"></span></span>
@@ -1620,6 +1640,8 @@ const I18N = {
     lbl_fg_scale: '前景缩放', lbl_fg_x: '水平位置 (0~1)', lbl_fg_y: '垂直位置 (0~1)',
     sw_auto_glass: '自动匹配游戏主题磨砂玻璃', sw_light_wrap: '边缘环境光融合（消除贴纸感）',
     sw_with_avatar: '同步裁出 164×164 联动头像', sw_ai_static: '首帧抠图复用（视频提速）',
+    lbl_cutout_clean: '发丝/残底净化', clean_std: '标准净化（默认）', clean_strong: '强化去残底（发丝/手臂）', clean_max: '强力收边（复杂动图）', clean_off: '关闭净化',
+    sw_trim_fg: '自动紧裁主体（宽图防缩小）', sw_temporal_smooth: '大动作时序抗闪烁',
     deploy_title: '交付方式', deploy_hint: '已保存登录态时自动零 F12 批量提交并智能装配',
     dep_equip: '上传并自动装柜', dep_upload: '仅上传 Steam', dep_local: '仅本地生成',
     slot_title: '装配展柜槽位', slot_hint: '默认复用同类型展柜或自动选首个空槽，也可指定槽位',
@@ -1668,6 +1690,8 @@ const I18N = {
     lbl_fg_scale: 'FG Scale', lbl_fg_x: 'Horizontal (0~1)', lbl_fg_y: 'Vertical (0~1)',
     sw_auto_glass: 'Match Game-Theme Frosted Glass', sw_light_wrap: 'Ambient Edge Light Wrap',
     sw_with_avatar: 'Export Aligned 164×164 Avatar', sw_ai_static: 'Reuse Frame-1 AI Mask (Fast Video)',
+    lbl_cutout_clean: 'Edge & Hair Cleanup', clean_std: 'Standard (Default)', clean_strong: 'Strong (Hair & Arms)', clean_max: 'Aggressive Choke', clean_off: 'Off',
+    sw_trim_fg: 'Auto-Trim Subject (Wide GIFs)', sw_temporal_smooth: 'Temporal Anti-Flicker',
     deploy_title: 'Delivery', deploy_hint: 'Zero-F12 batch upload & smart showcase equip when signed in',
     dep_equip: 'Upload & Auto-Equip', dep_upload: 'Upload Only', dep_local: 'Local Only',
     slot_title: 'Equip Slot', slot_hint: 'Auto-reuses matching slot or first empty slot, or pick explicitly',
@@ -1716,6 +1740,8 @@ const I18N = {
     lbl_fg_scale: '前景倍率', lbl_fg_x: '水平位置 (0~1)', lbl_fg_y: '垂直位置 (0~1)',
     sw_auto_glass: 'ゲームテーマすりガラス自動一致', sw_light_wrap: 'エッジ環境光ブレンド',
     sw_with_avatar: '連動 164×164 アバターも出力', sw_ai_static: '先頭フレームマスク再利用（高速）',
+    lbl_cutout_clean: '髪・背景残り除去', clean_std: '標準（推奨）', clean_strong: '強化（髪・腕の隙間）', clean_max: '強力エッジ収縮', clean_off: 'オフ',
+    sw_trim_fg: '被写体を自動トリミング', sw_temporal_smooth: '動き適応フリッカー軽減',
     deploy_title: '出力とアップロード', deploy_hint: 'ログイン済なら F12 不要で自動アップロード＆装着',
     dep_equip: 'アップロード＋自動装着', dep_upload: 'アップロードのみ', dep_local: 'ローカル出力のみ',
     slot_title: '装着スロット', slot_hint: '自動選択または手動でショーケーススロットを指定',
@@ -1764,6 +1790,8 @@ const I18N = {
     lbl_fg_scale: 'Масштаб', lbl_fg_x: 'По горизонтали', lbl_fg_y: 'По вертикали',
     sw_auto_glass: 'Авто-эффект матового стекла темы', sw_light_wrap: 'Ореол света фона по краям',
     sw_with_avatar: 'Сохранить аватар 164×164', sw_ai_static: 'Маска 1-го кадра (быстрое видео)',
+    lbl_cutout_clean: 'Очистка краёв/волос', clean_std: 'Стандарт (по умолч.)', clean_strong: 'Усиленная (волосы/руки)', clean_max: 'Жёсткое сужение края', clean_off: 'Выкл.',
+    sw_trim_fg: 'Автообрезка по объекту', sw_temporal_smooth: 'Сглаживание мерцания кадров',
     deploy_title: 'Публикация', deploy_hint: 'Автозагрузка без F12 и установка в витрину профиля',
     dep_equip: 'Загрузить и установить', dep_upload: 'Только загрузить', dep_local: 'Только локально',
     slot_title: 'Слот витрины', slot_hint: 'Автовыбор или ручной выбор слота профиля Steam',
@@ -2411,11 +2439,15 @@ function bindSeg(id, onChange) {
 }
 
 function syncAiStaticVisibility() {
-  const wrap = document.getElementById('ai-static-wrap');
-  if (!wrap) return;
+  const isAi = state.cutout === 'ai';
   const isAnimMedia = Boolean(state.mediaInfo && (state.mediaInfo.kind === 'video' || state.mediaInfo.kind === 'gif'));
-  const show = state.cutout === 'ai' && isAnimMedia && state.anim !== 'static';
-  wrap.style.display = show ? 'inline-flex' : 'none';
+  const showAnimAi = isAi && isAnimMedia && state.anim !== 'static';
+  const wrap = document.getElementById('ai-static-wrap');
+  if (wrap) wrap.style.display = showAnimAi ? 'inline-flex' : 'none';
+  const refineRow = document.getElementById('ai-refine-row');
+  if (refineRow) refineRow.style.display = isAi ? 'flex' : 'none';
+  const tempWrap = document.getElementById('ai-temporal-wrap');
+  if (tempWrap) tempWrap.style.display = showAnimAi ? 'inline-flex' : 'none';
 }
 
 bindSeg('anim-seg', val => {
@@ -2889,6 +2921,10 @@ async function startBuild() {
     custom_effects: Array.from(state.customEffects),
     particle_style: state.particleStyle,
     cutout: effectiveCutout,
+    cutout_clean: Number(((document.getElementById('opt-cutout-clean').value || '0.35|0.0').split('|')[0])),
+    cutout_choke: Number(((document.getElementById('opt-cutout-clean').value || '0.35|0.0').split('|')[1])),
+    no_trim_fg: !document.getElementById('opt-trim-fg').checked,
+    no_temporal_smooth: !document.getElementById('opt-temporal-smooth').checked,
     no_light_wrap: !document.getElementById('opt-light-wrap').checked,
     download_ai_model: allowModelDl,
     bg_source: state.bgSrc === 'auto' ? 'auto' : document.getElementById('opt-bg-custom').value.trim(),

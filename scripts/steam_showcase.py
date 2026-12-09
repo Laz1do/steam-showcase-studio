@@ -437,6 +437,10 @@ def cmd_build(args: argparse.Namespace) -> int:
                 ai_mirror=args.ai_mirror,
                 light_wrap=eff_lw,
                 color_harmonize=eff_hm,
+                cutout_clean=args.cutout_clean,
+                cutout_choke=args.cutout_choke,
+                temporal_smooth=0.0 if args.no_temporal_smooth else 0.65,
+                trim_fg=not args.no_trim_fg,
             )
         elif len(frames) == 1 and wants_animation:
             n_syn = max(8, int(round((eff_duration or 4.0) * target_fps)))
@@ -541,6 +545,10 @@ def cmd_build(args: argparse.Namespace) -> int:
                 ai_mirror=args.ai_mirror,
                 light_wrap=eff_lw,
                 color_harmonize=eff_hm,
+                cutout_clean=args.cutout_clean,
+                cutout_choke=args.cutout_choke,
+                temporal_smooth=0.0 if args.no_temporal_smooth else 0.65,
+                trim_fg=not args.no_trim_fg,
             )
 
     # ------------------------------------------------------------------
@@ -744,6 +752,10 @@ def cmd_batch(args: argparse.Namespace) -> int:
         "light_wrap": args.light_wrap,
         "color_harmonize": args.color_harmonize,
         "no_light_wrap": args.no_light_wrap,
+        "cutout_clean": args.cutout_clean,
+        "cutout_choke": args.cutout_choke,
+        "no_trim_fg": args.no_trim_fg,
+        "no_temporal_smooth": args.no_temporal_smooth,
         "target_mb": args.target_mb,
     }
     summary = run_batch(
@@ -851,6 +863,8 @@ def cmd_cutout(args: argparse.Namespace) -> int:
             threshold_cut=args.threshold,
             allow_download=allow_dl,
             mirror=args.ai_mirror,
+            clean_strength=args.clean,
+            edge_choke=args.choke,
         )
         res.save(out_path)
     args._json_data = {
@@ -1051,6 +1065,14 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--color-harmonize", type=float, default=None,
                    help="前景环境色温融合强度 0.0~0.6（AI 抠图默认自动 0.16）")
     b.add_argument("--no-light-wrap", action="store_true", help="禁用 AI 抠图自动边缘环境光融合与色温匹配")
+    b.add_argument("--cutout-clean", type=float, default=0.35,
+                   help="AI 抠图发丝/手臂残底净化与边缘消白边强度 0.0~1.0（默认 0.35，0 关闭）")
+    b.add_argument("--cutout-choke", type=float, default=0.0,
+                   help="AI 抠图边缘微收像素 -2.0~2.0（正值向内收边消残留）")
+    b.add_argument("--no-trim-fg", action="store_true",
+                   help="禁用 AI 抠图后全帧主体联合包围盒自动紧裁（宽图默认自动紧裁防人物缩小）")
+    b.add_argument("--no-temporal-smooth", action="store_true",
+                   help="禁用多帧 AI 抠图时序抗闪烁滤波")
     b.add_argument("--download-ai-model", action="store_true", help="本地缺少 isnet-anime.onnx 时允许自动下载（国内镜像兜底）")
     b.add_argument("--no-download-ai-model", action="store_true", help="禁止自动下载 AI 抠图模型")
     b.add_argument("--ai-mirror", choices=["auto", "hf-mirror", "gh-proxy", "github"], default="auto",
@@ -1111,6 +1133,10 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--light-wrap", type=float, default=None)
     bt.add_argument("--color-harmonize", type=float, default=None)
     bt.add_argument("--no-light-wrap", action="store_true")
+    bt.add_argument("--cutout-clean", type=float, default=None)
+    bt.add_argument("--cutout-choke", type=float, default=None)
+    bt.add_argument("--no-trim-fg", action="store_true")
+    bt.add_argument("--no-temporal-smooth", action="store_true")
     bt.add_argument("--target-mb", type=float, default=DEFAULT_TARGET_MB)
     bt.set_defaults(func=cmd_batch)
 
@@ -1156,8 +1182,10 @@ def build_parser() -> argparse.ArgumentParser:
     co = sub.add_parser("cutout", parents=[common], help="使用本地 isnet-anime AI 模型对动漫角色图片一键抠图导出透明 PNG")
     co.add_argument("input", help="输入图片路径")
     co.add_argument("-o", "--output", default=None, help="输出透明 PNG 路径")
-    co.add_argument("--feather", type=float, default=0.5, help="边缘羽化像素（默认 0.5）")
-    co.add_argument("--threshold", type=float, default=0.05, help="背景雾化裁除阈值（默认 0.05）")
+    co.add_argument("--feather", type=float, default=0.45, help="边缘羽化像素（默认 0.45）")
+    co.add_argument("--threshold", type=float, default=0.05, help="关闭净化时的背景雾化裁除阈值（默认 0.05）")
+    co.add_argument("--clean", type=float, default=0.35, help="残底净化与边缘消白边强度 0.0~1.0（默认 0.35）")
+    co.add_argument("--choke", type=float, default=0.0, help="边缘微收像素 -2.0~2.0（默认 0.0）")
     co.add_argument("--download-ai-model", action="store_true", help="缺失模型时允许自动下载")
     co.add_argument("--no-download-ai-model", action="store_true", help="禁止自动下载模型")
     co.add_argument("--ai-mirror", choices=["auto", "hf-mirror", "gh-proxy", "github"], default="auto")

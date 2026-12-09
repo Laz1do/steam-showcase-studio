@@ -251,6 +251,64 @@ def _apply_light_wrap_and_harmonize(
     return fg_rgb
 
 
+def trim_foreground_union_bbox(
+    frames: List[Image.Image],
+    alpha_thresh: int = 20,
+    pad_ratio: float = 0.03,
+) -> List[Image.Image]:
+    """Crop transparent margins using the UNION non-transparent bounding box across all frames.
+
+    Fixes wide horizontal / letterboxed character GIFs shrinking down to tiny subjects after
+    AI cutout removes empty side backgrounds, while keeping one shared crop box across every
+    frame so character motion stays 100% jitter-free.
+    """
+    if not frames:
+        return frames
+    fw0, fh0 = frames[0].size
+    min_x, min_y = fw0, fh0
+    max_x, max_y = -1, -1
+
+    for im in frames:
+        rgba = im.convert("RGBA")
+        a = np.asarray(rgba.getchannel("A"), dtype=np.uint8)
+        ys, xs = np.nonzero(a >= alpha_thresh)
+        if xs.size == 0:
+            continue
+        x0, x1 = int(xs.min()), int(xs.max())
+        y0, y1 = int(ys.min()), int(ys.max())
+        if x0 < min_x:
+            min_x = x0
+        if y0 < min_y:
+            min_y = y0
+        if x1 > max_x:
+            max_x = x1
+        if y1 > max_y:
+            max_y = y1
+
+    if max_x < min_x or max_y < min_y:
+        return frames
+
+    bw = max_x - min_x + 1
+    bh = max_y - min_y + 1
+    # Skip trimming when subject already spans almost the entire canvas
+    if bw >= int(fw0 * 0.92) and bh >= int(fh0 * 0.92):
+        return frames
+
+    pad = max(2, int(round(max(bw, bh) * max(0.0, pad_ratio))))
+    cx0 = max(0, min_x - pad)
+    cy0 = max(0, min_y - pad)
+    cx1 = min(fw0, max_x + 1 + pad)
+    cy1 = min(fh0, max_y + 1 + pad)
+    if cx1 - cx0 < 4 or cy1 - cy0 < 4:
+        return frames
+
+    crop_box = (cx0, cy0, cx1, cy1)
+    if crop_box == (0, 0, fw0, fh0):
+        return frames
+
+    return [im.convert("RGBA").crop(crop_box) for im in frames]
+
+
 def composite_foreground_frames(
     bg_frames: List[Image.Image],
     fg_clip: MediaClip,
@@ -264,6 +322,10 @@ def composite_foreground_frames(
     ai_mirror: str = "auto",
     light_wrap: float = 0.0,
     color_harmonize: float = 0.0,
+    cutout_clean: float = 0.35,
+    cutout_choke: float = 0.0,
+    temporal_smooth: float = 0.65,
+    trim_fg: bool = True,
 ) -> List[Image.Image]:
     """Composite a static or animated foreground over showcase background frames.
 
@@ -288,7 +350,12 @@ def composite_foreground_frames(
                 static_mask=True,
                 allow_download=allow_ai_download,
                 mirror=ai_mirror,
+                clean_strength=cutout_clean,
+                edge_choke=cutout_choke,
+                temporal_smooth=0.0,
             )[0]
+            if trim_fg:
+                cut_single = trim_foreground_union_bbox([cut_single])[0]
             fg_seq = [cut_single for _ in range(n)]
         else:
             fg_seq = cutout_anime_frames(
@@ -296,7 +363,18 @@ def composite_foreground_frames(
                 static_mask=(blend == "ai-static"),
                 allow_download=allow_ai_download,
                 mirror=ai_mirror,
+                clean_strength=cutout_clean,
+                edge_choke=cutout_choke,
+                temporal_smooth=0.0 if blend == "ai-static" else temporal_smooth,
             )
+            if trim_fg:
+                orig_sz = fg_seq[0].size
+                fg_seq = trim_foreground_union_bbox(fg_seq)
+                if fg_seq[0].size != orig_sz:
+                    print(
+                        f"[AI抠图] 自动紧裁主体画幅: {orig_sz[0]}x{orig_sz[1]} -> {fg_seq[0].size[0]}x{fg_seq[0].size[1]}",
+                        flush=True,
+                    )
 
     # Compute scaled foreground size (fg_scale=1.0 fits cleanly inside canvas width/height)
     fw0, fh0 = fg_seq[0].size

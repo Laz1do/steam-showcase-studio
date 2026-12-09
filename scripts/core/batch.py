@@ -103,6 +103,14 @@ def _build_item_argv(spec: Dict[str, Any], out_dir: Path) -> List[str]:
         argv += ["--color-harmonize", str(spec["color_harmonize"])]
     if spec.get("no_light_wrap"):
         argv.append("--no-light-wrap")
+    if spec.get("cutout_clean") not in (None, ""):
+        argv += ["--cutout-clean", str(spec["cutout_clean"])]
+    if spec.get("cutout_choke") not in (None, ""):
+        argv += ["--cutout-choke", str(spec["cutout_choke"])]
+    if spec.get("no_trim_fg"):
+        argv.append("--no-trim-fg")
+    if spec.get("no_temporal_smooth"):
+        argv.append("--no-temporal-smooth")
     if spec.get("title"):
         argv += ["--title", str(spec["title"])]
     if spec.get("subtitle"):

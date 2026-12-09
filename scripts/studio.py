@@ -293,6 +293,14 @@ def build_cli_argv_from_payload(payload: dict) -> tuple[list[str], Path]:
                 argv.append("--download-ai-model")
             else:
                 argv.append("--no-download-ai-model")
+            if _present(payload.get("cutout_clean")):
+                argv += ["--cutout-clean", str(payload["cutout_clean"])]
+            if _present(payload.get("cutout_choke")):
+                argv += ["--cutout-choke", str(payload["cutout_choke"])]
+            if payload.get("no_trim_fg"):
+                argv.append("--no-trim-fg")
+            if payload.get("no_temporal_smooth"):
+                argv.append("--no-temporal-smooth")
         if payload.get("no_light_wrap"):
             argv.append("--no-light-wrap")
         else:
