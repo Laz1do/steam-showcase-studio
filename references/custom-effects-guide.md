@@ -35,7 +35,7 @@ def apply(frames: List[Image.Image], ctx) -> List[Image.Image]:
 
 调用方式（可与内置特效串联，按先内置、后自定义顺序执行）：
 ```powershell
-python "<SKILL_DIR>/scripts/steam_showcase.py" build -m artwork -i "art.png" `
+python "scripts/steam_showcase.py" build -m artwork -i "art.png" `
   --duration 4.0 --fps 16 --effect breathe `
   --custom-effect "my_custom_fx.py" `
   --effect-opt color=#ff4d8d --effect-opt intensity=1.2 `

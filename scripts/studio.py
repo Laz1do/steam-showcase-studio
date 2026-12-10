@@ -308,6 +308,12 @@ def build_cli_argv_from_payload(payload: dict) -> tuple[list[str], Path]:
                 argv += ["--light-wrap", str(payload["light_wrap"])]
             if _present(payload.get("color_harmonize")):
                 argv += ["--color-harmonize", str(payload["color_harmonize"])]
+        if not is_static and payload.get("parallax_3d"):
+            p3d_val = payload["parallax_3d"]
+            if isinstance(p3d_val, bool):
+                argv.append("--parallax-3d")
+            elif float(p3d_val) > 0:
+                argv += ["--parallax-3d", str(p3d_val)]
     else:
         argv += ["-i", str(src)]
 
@@ -329,6 +335,12 @@ def build_cli_argv_from_payload(payload: dict) -> tuple[list[str], Path]:
             argv.append("--auto-loop")
         if payload.get("motion_adaptive"):
             argv.append("--motion-adaptive")
+        if payload.get("stabilize"):
+            stab_val = payload["stabilize"]
+            if isinstance(stab_val, bool):
+                argv.append("--stabilize")
+            elif float(stab_val) > 0:
+                argv += ["--stabilize", str(stab_val)]
         effects = [e for e in (payload.get("effects") or []) if e]
         if effects:
             argv += ["--effect", ",".join(effects)]

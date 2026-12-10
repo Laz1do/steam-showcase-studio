@@ -81,7 +81,7 @@ def _capture_error_screenshot(page, out_dir: Optional[Path], filename: str = "up
 
 
 def resolve_profile_dir(profile_dir: Optional[Path] = None) -> Path:
-    """Resolve persistent Edge profile across any skill location (Antigravity, WorkBuddy, standalone)."""
+    """Resolve persistent Edge profile across source, pip, or standalone builds."""
     if profile_dir is not None:
         return Path(profile_dir).resolve()
     env_dir = os.environ.get("STEAM_SHOWCASE_PROFILE", "").strip()

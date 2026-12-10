@@ -1435,6 +1435,10 @@
                   <span class="switch"><input type="checkbox" id="opt-motion-adaptive"><span class="switch-track"></span></span>
                   <span data-i18n="sw_motion_adaptive">运动自适应变帧（静止段省体积、动作段保高帧）</span>
                 </label>
+                <label style="display:inline-flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer;">
+                  <span class="switch"><input type="checkbox" id="opt-stabilize"><span class="switch-track"></span></span>
+                  <span data-i18n="sw_stabilize">视频轻微稳像（锁背景省体积）</span>
+                </label>
               </div>
             </div>
           </div>
@@ -1503,6 +1507,10 @@
                 <label style="display:inline-flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer;">
                   <span class="switch"><input type="checkbox" id="opt-light-wrap" checked><span class="switch-track"></span></span>
                   <span data-i18n="sw_light_wrap">边缘环境光融合（消除贴纸感）</span>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer;">
+                  <span class="switch"><input type="checkbox" id="opt-parallax-3d"><span class="switch-track"></span></span>
+                  <span data-i18n="sw_parallax_3d">破框 3D 视差（景深悬浮动效）</span>
                 </label>
                 <label style="display:inline-flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer;">
                   <span class="switch"><input type="checkbox" id="opt-with-avatar"><span class="switch-track"></span></span>
@@ -1633,12 +1641,13 @@ const I18N = {
     lbl_loop_mode: '循环衔接', loop_normal: '默认循环', loop_crossfade: '首尾叠化无缝', loop_pingpong: '往返倒放无缝',
     sw_auto_loop: '自动找黄金循环段',
     sw_motion_adaptive: '运动自适应变帧（静止段省体积、动作段保高帧）',
+    sw_stabilize: '视频轻微稳像（锁背景省体积）',
     cutout_title: '抠图与背景融合', cutout_hint: '开启后自动扣出主体并对齐 Steam 个人主页背景',
     cut_none: '不抠图', cut_ai: 'AI 动漫抠图', cut_dark: '暗底去黑',
     lbl_bg_src: '融合背景来源', bg_auto: '同步我当前 Steam 主页', bg_custom: '自定义文件 / 直链',
     lbl_bg_custom: '背景路径、点数商店链接或社区市场链接', ph_bg_custom: '粘贴本地文件、Steam 点数商店/市场链接或 CDN 直链',
     lbl_fg_scale: '前景缩放', lbl_fg_x: '水平位置 (0~1)', lbl_fg_y: '垂直位置 (0~1)',
-    sw_auto_glass: '自动匹配游戏主题磨砂玻璃', sw_light_wrap: '边缘环境光融合（消除贴纸感）',
+    sw_auto_glass: '自动匹配游戏主题磨砂玻璃', sw_light_wrap: '边缘环境光融合（消除贴纸感）', sw_parallax_3d: '破框 3D 视差（景深悬浮动效）',
     sw_with_avatar: '同步裁出 164×164 联动头像', sw_ai_static: '首帧抠图复用（视频提速）',
     lbl_cutout_clean: '发丝/残底净化', clean_std: '标准净化（默认）', clean_strong: '强化去残底（发丝/手臂）', clean_max: '强力收边（复杂动图）', clean_off: '关闭净化',
     sw_trim_fg: '自动紧裁主体（宽图防缩小）', sw_temporal_smooth: '大动作时序抗闪烁',
@@ -1683,12 +1692,13 @@ const I18N = {
     lbl_loop_mode: 'Loop Seam', loop_normal: 'Normal', loop_crossfade: 'Crossfade Seamless', loop_pingpong: 'Ping-Pong',
     sw_auto_loop: 'Auto Golden Loop',
     sw_motion_adaptive: 'Motion-Adaptive Variable Delay (smoother motion within 5MB)',
+    sw_stabilize: 'Video Stabilization (Lock BG & Save Size)',
     cutout_title: 'Cutout & Background Sync', cutout_hint: 'Extract subject & align seamlessly with your Steam profile background',
     cut_none: 'None', cut_ai: 'AI Anime Cutout', cut_dark: 'Remove Dark BG',
     lbl_bg_src: 'Background Source', bg_auto: 'Sync My Steam Profile', bg_custom: 'Custom File / URL',
     lbl_bg_custom: 'Local File, Points Shop / Market URL, or CDN URL', ph_bg_custom: 'Paste local file, Steam Points Shop / Market link, or CDN URL',
     lbl_fg_scale: 'FG Scale', lbl_fg_x: 'Horizontal (0~1)', lbl_fg_y: 'Vertical (0~1)',
-    sw_auto_glass: 'Match Game-Theme Frosted Glass', sw_light_wrap: 'Ambient Edge Light Wrap',
+    sw_auto_glass: 'Match Game-Theme Frosted Glass', sw_light_wrap: 'Ambient Edge Light Wrap', sw_parallax_3d: '3D Depth Parallax (Floating Breakout)',
     sw_with_avatar: 'Export Aligned 164×164 Avatar', sw_ai_static: 'Reuse Frame-1 AI Mask (Fast Video)',
     lbl_cutout_clean: 'Edge & Hair Cleanup', clean_std: 'Standard (Default)', clean_strong: 'Strong (Hair & Arms)', clean_max: 'Aggressive Choke', clean_off: 'Off',
     sw_trim_fg: 'Auto-Trim Subject (Wide GIFs)', sw_temporal_smooth: 'Temporal Anti-Flicker',
@@ -1733,12 +1743,13 @@ const I18N = {
     lbl_loop_mode: 'ループ処理', loop_normal: '通常', loop_crossfade: 'クロスフェード', loop_pingpong: '往復ループ',
     sw_auto_loop: '最適ループ区間を自動検出',
     sw_motion_adaptive: '動き適応可変フレーム遅延（5MB内で高滑らかさ）',
+    sw_stabilize: '手ブレ補正・背景ロック（容量節約）',
     cutout_title: '切り抜き & 背景合成', cutout_hint: '被写体を切り抜き Steam 背景とシームレス合成',
     cut_none: 'なし', cut_ai: 'AI アニメ切り抜き', cut_dark: '黒背景透過',
     lbl_bg_src: '背景ソース', bg_auto: '現在の Steam プロフィール背景', bg_custom: 'ファイル / URL 指定',
     lbl_bg_custom: 'ローカル背景・ポイントショップ / マーケットURL', ph_bg_custom: 'ローカル背景・Steamポイントショップ/マーケットURL',
     lbl_fg_scale: '前景倍率', lbl_fg_x: '水平位置 (0~1)', lbl_fg_y: '垂直位置 (0~1)',
-    sw_auto_glass: 'ゲームテーマすりガラス自動一致', sw_light_wrap: 'エッジ環境光ブレンド',
+    sw_auto_glass: 'ゲームテーマすりガラス自動一致', sw_light_wrap: 'エッジ環境光ブレンド', sw_parallax_3d: '3D 視差フローティング演出',
     sw_with_avatar: '連動 164×164 アバターも出力', sw_ai_static: '先頭フレームマスク再利用（高速）',
     lbl_cutout_clean: '髪・背景残り除去', clean_std: '標準（推奨）', clean_strong: '強化（髪・腕の隙間）', clean_max: '強力エッジ収縮', clean_off: 'オフ',
     sw_trim_fg: '被写体を自動トリミング', sw_temporal_smooth: '動き適応フリッカー軽減',
@@ -1783,12 +1794,13 @@ const I18N = {
     lbl_loop_mode: 'Цикл', loop_normal: 'Обычный', loop_crossfade: 'Плавный переход', loop_pingpong: 'Туда-обратно',
     sw_auto_loop: 'Авто-поиск цикла',
     sw_motion_adaptive: 'Адаптивная задержка кадров (плавнее в пределах 5МБ)',
+    sw_stabilize: 'Стабилизация видео (меньше вес GIF)',
     cutout_title: 'Вырезка и фон Steam', cutout_hint: 'Вырезка объекта и бесшовное совмещение с фоном профиля',
     cut_none: 'Без вырезки', cut_ai: 'AI Аниме-вырезка', cut_dark: 'Убрать чёрный фон',
     lbl_bg_src: 'Источник фона', bg_auto: 'Мой текущий профиль Steam', bg_custom: 'Файл / ссылка',
     lbl_bg_custom: 'Путь к фону, Магазин очков или Торговая площадка', ph_bg_custom: 'Файл, ссылка Магазина очков / Маркета или CDN',
     lbl_fg_scale: 'Масштаб', lbl_fg_x: 'По горизонтали', lbl_fg_y: 'По вертикали',
-    sw_auto_glass: 'Авто-эффект матового стекла темы', sw_light_wrap: 'Ореол света фона по краям',
+    sw_auto_glass: 'Авто-эффект матового стекла темы', sw_light_wrap: 'Ореол света фона по краям', sw_parallax_3d: '3D-параллакс глубины (парящий эффект)',
     sw_with_avatar: 'Сохранить аватар 164×164', sw_ai_static: 'Маска 1-го кадра (быстрое видео)',
     lbl_cutout_clean: 'Очистка краёв/волос', clean_std: 'Стандарт (по умолч.)', clean_strong: 'Усиленная (волосы/руки)', clean_max: 'Жёсткое сужение края', clean_off: 'Выкл.',
     sw_trim_fg: 'Автообрезка по объекту', sw_temporal_smooth: 'Сглаживание мерцания кадров',
@@ -2914,6 +2926,7 @@ async function startBuild() {
     loop_mode: document.getElementById('opt-loop-mode').value,
     auto_loop: document.getElementById('opt-auto-loop').checked,
     motion_adaptive: document.getElementById('opt-motion-adaptive').checked,
+    stabilize: document.getElementById('opt-stabilize').checked,
     height: state.cropHeight,
     focus_x: Number(state.focusX.toFixed(3)),
     focus_y: Number(state.focusY.toFixed(3)),
@@ -2925,6 +2938,7 @@ async function startBuild() {
     cutout_choke: Number(((document.getElementById('opt-cutout-clean').value || '0.35|0.0').split('|')[1])),
     no_trim_fg: !document.getElementById('opt-trim-fg').checked,
     no_temporal_smooth: !document.getElementById('opt-temporal-smooth').checked,
+    parallax_3d: document.getElementById('opt-parallax-3d').checked,
     no_light_wrap: !document.getElementById('opt-light-wrap').checked,
     download_ai_model: allowModelDl,
     bg_source: state.bgSrc === 'auto' ? 'auto' : document.getElementById('opt-bg-custom').value.trim(),

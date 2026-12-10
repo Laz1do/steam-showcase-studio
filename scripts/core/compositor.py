@@ -309,6 +309,54 @@ def trim_foreground_union_bbox(
     return [im.convert("RGBA").crop(crop_box) for im in frames]
 
 
+def _bilinear_warp_rgb(arr: np.ndarray, map_x: np.ndarray, map_y: np.ndarray) -> np.ndarray:
+    """Fast vectorized bilinear warp of float32 (H, W, 3) image with clamped edge coordinates."""
+    h, w = arr.shape[:2]
+    x = np.clip(map_x, 0.0, float(w - 1))
+    y = np.clip(map_y, 0.0, float(h - 1))
+    x0 = np.floor(x).astype(np.int32)
+    y0 = np.floor(y).astype(np.int32)
+    x1 = np.minimum(x0 + 1, w - 1)
+    y1 = np.minimum(y0 + 1, h - 1)
+    fx = (x - x0)[..., None]
+    fy = (y - y0)[..., None]
+    top = arr[y0, x0] * (1.0 - fx) + arr[y0, x1] * fx
+    bot = arr[y1, x0] * (1.0 - fx) + arr[y1, x1] * fx
+    return top * (1.0 - fy) + bot * fy
+
+
+def _apply_bg_parallax_depth(
+    bg_im: Image.Image,
+    dx: float,
+    dy: float,
+    strength: float,
+    grid_x: np.ndarray,
+    grid_y: np.ndarray,
+    edge_window: np.ndarray,
+) -> np.ndarray:
+    """Apply subtle edge-anchored opposite parallax drift + interior DOF blur to Steam background.
+
+    Because `edge_window` decays smoothly to 0.0 on all 4 showcase edges, the showcase border
+    remains pixel-locked to the user's outer Steam profile background with zero seam break.
+    """
+    rgb_sharp = np.asarray(bg_im.convert("RGB"), dtype=np.float32)
+    blur_r = max(0.6, 1.45 * strength)
+    rgb_dof = np.asarray(
+        bg_im.convert("RGB").filter(ImageFilter.GaussianBlur(radius=blur_r)),
+        dtype=np.float32,
+    )
+    # Interior smoothly gains depth-of-field bokeh while borders remain 100% crisp
+    w_dof = (edge_window * min(0.85, 0.65 * strength))[..., None]
+    bg_mix = rgb_sharp * (1.0 - w_dof) + rgb_dof * w_dof
+
+    if abs(dx) < 1e-3 and abs(dy) < 1e-3:
+        return bg_mix
+
+    map_x = grid_x - dx * edge_window
+    map_y = grid_y - dy * edge_window
+    return _bilinear_warp_rgb(bg_mix, map_x, map_y)
+
+
 def composite_foreground_frames(
     bg_frames: List[Image.Image],
     fg_clip: MediaClip,
@@ -326,6 +374,7 @@ def composite_foreground_frames(
     cutout_choke: float = 0.0,
     temporal_smooth: float = 0.65,
     trim_fg: bool = True,
+    parallax_3d: float = 0.0,
 ) -> List[Image.Image]:
     """Composite a static or animated foreground over showcase background frames.
 
@@ -386,37 +435,103 @@ def composite_foreground_frames(
     ox = int(round((cw - tw) * fg_x))
     oy = int(round((ch - th) * fg_y))
 
+    p3d = max(0.0, min(1.0, float(parallax_3d)))
+    use_p3d = p3d > 1e-3 and n >= 2
+    grid_x = grid_y = edge_window = None
+    if use_p3d:
+        ys_g, xs_g = np.mgrid[0:ch, 0:cw].astype(np.float32)
+        grid_x, grid_y = xs_g, ys_g
+        u = xs_g / max(1.0, float(cw - 1))
+        v = ys_g / max(1.0, float(ch - 1))
+        edge_window = np.power(
+            np.clip(np.sin(math.pi * u) * np.sin(math.pi * v), 0.0, 1.0),
+            0.55,
+        ).astype(np.float32)
+
     out: List[Image.Image] = []
-    for bg_im, fg_im in zip(bg_frames, fg_seq):
-        fg_resized = fg_im.convert("RGBA").resize((tw, th), Image.Resampling.LANCZOS)
+    for idx, (bg_im, fg_im) in enumerate(zip(bg_frames, fg_seq)):
+        fg_src = fg_im.convert("RGBA")
         if blend == "auto-dark":
-            fg_resized = _apply_cutout(fg_resized, blend, cutout_threshold)
+            fg_src = _apply_cutout(fg_src, blend, cutout_threshold)
 
-        # Place fg onto a full canvas-sized RGBA buffer
-        fg_layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-        fg_layer.paste(fg_resized, (ox, oy))
+        if use_p3d:
+            assert grid_x is not None and grid_y is not None and edge_window is not None
+            phase = 2.0 * math.pi * (idx / float(n))
+            cam_x = math.sin(phase)
+            cam_y = 0.48 * math.cos(phase)
 
-        bg_arr = np.asarray(bg_im.convert("RGBA"), dtype=np.float32)
-        fg_arr = np.asarray(fg_layer, dtype=np.float32)
-        alpha = (fg_arr[..., 3:4] / 255.0) * max(0.0, min(1.0, fg_opacity))
+            amp_fg_x = max(3.0, min(14.0, cw * 0.015)) * p3d
+            amp_fg_y = max(2.0, min(9.0, ch * 0.011)) * p3d
+            fg_dx = cam_x * amp_fg_x
+            fg_dy = cam_y * amp_fg_y
+            fg_zoom = 1.0 + 0.014 * p3d * math.sin(phase)
+
+            # Edge-anchored opposite background drift + subtle interior DOF bokeh
+            bg_dx = -fg_dx * 0.52
+            bg_dy = -fg_dy * 0.52
+            bg_rgb = _apply_bg_parallax_depth(
+                bg_im, bg_dx, bg_dy, p3d, grid_x, grid_y, edge_window
+            )
+
+            # Single-pass sub-pixel BICUBIC placement for silky floating foreground
+            cur_tw = max(1.0, tw * fg_zoom)
+            cur_th = max(1.0, th * fg_zoom)
+            cx_fg = ox + tw * 0.5 + fg_dx
+            cy_fg = oy + th * 0.5 + fg_dy
+            inv_sx = fw0 / cur_tw
+            inv_sy = fh0 / cur_th
+            affine = (
+                inv_sx,
+                0.0,
+                fw0 * 0.5 - cx_fg * inv_sx,
+                0.0,
+                inv_sy,
+                fh0 * 0.5 - cy_fg * inv_sy,
+            )
+            fg_layer = fg_src.transform(
+                (cw, ch), Image.Transform.AFFINE, affine, resample=Image.Resampling.BICUBIC
+            )
+            fg_arr = np.asarray(fg_layer, dtype=np.float32)
+            alpha = (fg_arr[..., 3:4] / 255.0) * max(0.0, min(1.0, fg_opacity))
+
+            # Floating soft drop-shadow behind subject shifting opposite foreground motion
+            sh_dx = -fg_dx * 0.85
+            sh_dy = max(4.0, 7.0 * p3d) - fg_dy * 0.85
+            sh_affine = (1.0, 0.0, -sh_dx, 0.0, 1.0, -sh_dy)
+            sh_alpha = (
+                fg_layer.getchannel("A")
+                .transform((cw, ch), Image.Transform.AFFINE, sh_affine, resample=Image.Resampling.BILINEAR)
+                .filter(ImageFilter.GaussianBlur(radius=max(5.0, 11.0 * p3d)))
+            )
+            sh_arr = (np.asarray(sh_alpha, dtype=np.float32) / 255.0)[..., None]
+            bg_rgb = bg_rgb * (1.0 - 0.28 * p3d * sh_arr)
+            bg_for_wrap = Image.fromarray(np.clip(bg_rgb, 0, 255).astype(np.uint8), mode="RGB")
+        else:
+            fg_resized = fg_src.resize((tw, th), Image.Resampling.LANCZOS)
+            fg_layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+            fg_layer.paste(fg_resized, (ox, oy))
+            bg_rgb = np.asarray(bg_im.convert("RGB"), dtype=np.float32)
+            fg_arr = np.asarray(fg_layer, dtype=np.float32)
+            alpha = (fg_arr[..., 3:4] / 255.0) * max(0.0, min(1.0, fg_opacity))
+            bg_for_wrap = bg_im
 
         if (light_wrap > 0 or color_harmonize > 0) and blend not in ("lighten", "screen"):
             fg_rgb = _apply_light_wrap_and_harmonize(
-                bg_im, fg_arr, alpha, light_wrap=light_wrap, color_harmonize=color_harmonize
+                bg_for_wrap, fg_arr, alpha, light_wrap=light_wrap, color_harmonize=color_harmonize
             )
         else:
             fg_rgb = fg_arr[..., :3]
 
         if blend == "lighten":
             # Black disappears; brighter pixels shine over animated background
-            blended_rgb = np.maximum(bg_arr[..., :3], fg_rgb)
-            rgb = bg_arr[..., :3] * (1.0 - alpha) + blended_rgb * alpha
+            blended_rgb = np.maximum(bg_rgb, fg_rgb)
+            rgb = bg_rgb * (1.0 - alpha) + blended_rgb * alpha
         elif blend == "screen":
-            screened = 255.0 - (255.0 - bg_arr[..., :3]) * (255.0 - fg_rgb) / 255.0
-            rgb = bg_arr[..., :3] * (1.0 - alpha) + screened * alpha
+            screened = 255.0 - (255.0 - bg_rgb) * (255.0 - fg_rgb) / 255.0
+            rgb = bg_rgb * (1.0 - alpha) + screened * alpha
         else:
             # alpha / auto-dark / ai / ai-static
-            rgb = bg_arr[..., :3] * (1.0 - alpha) + fg_rgb * alpha
+            rgb = bg_rgb * (1.0 - alpha) + fg_rgb * alpha
 
         res = np.concatenate([np.clip(rgb, 0, 255), np.full((ch, cw, 1), 255.0)], axis=-1).astype(np.uint8)
         out.append(Image.fromarray(res, mode="RGBA"))

@@ -5,9 +5,9 @@
   <code>v1.0.2</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
-> 一站式 **Steam 个人资料展柜定制工具 + MCP Server + 跨平台 AI Agent Skill**（支持 4 国语言极简网页工作台、Windows 免安装单文件版、`pipx` 一键运行，以及 Antigravity、WorkBuddy / DeepSeek、Claude Code、Cursor 等 Agent 平台）。
+> 一站式 **Steam 个人资料动态 / 静态展柜定制工具**（支持 4 国语言极简本地网页工作台、Windows 免安装单文件 `.exe`、`pipx` / Scoop 一键安装，以及零 F12 自动上传装柜）。
 
-将本地视频、GIF 或静态图片一键制作成符合 Steam 规范的高清动态 / 静态展柜：支持实时切片参考线与前景/焦点拖动、运动自适应变帧延迟（`≤ 5 MB` 内更高动作流畅度）、GIF 十六进制尾字节修补（`0x3B → 0x21`）、AI 动漫抠图 + 边缘环境光融合（消除贴纸感）、文件夹批量处理，以及免 F12 浏览器全自动上传装柜。
+将本地视频、GIF 或静态图片一键制作成符合 Steam 规范的高清动态 / 静态展柜：支持实时切片参考线与前景/焦点拖动、**视频轻微稳像锁背景**、运动自适应变帧延迟（`≤ 5 MB` 内更高动作流畅度）、GIF 十六进制尾字节修补（`0x3B → 0x21`）、**AI 动漫抠图 + 发丝/手臂残底净化 + 破框 3D 景深视差 + 边缘环境光融合**、文件夹批量处理，以及免 F12 浏览器全自动上传装柜。
 
 ---
 
@@ -40,19 +40,19 @@
 
 ### 2. 专业媒体解码、并行编码 & 无缝循环引擎
 - **手机竖屏 / 4K / HDR / 动图全格式无坑解码**：自动识别竖屏视频旋转元数据（`90° / 270°`）、4K 视频解码期直接缩放到 2× 目标宽、HDR 10-bit BT.2020 自动 Tone Mapping 转 sRGB，以及动态 `.webp` / `.apng` 多帧解码。
-- **无缝循环与黄金片段自动查找**：支持 `--loop-mode crossfade|pingpong` 与 `--auto-loop`（低分辨率全片扫描自动锁定首尾帧差最小的黄金循环区间）。
+- **无缝循环、视频轻微稳像与黄金片段查找**：支持 `--loop-mode crossfade|pingpong`、`--auto-loop`（低分辨率全片扫描自动锁定首尾帧差最小的黄金循环区间），以及 `--stabilize`（FFT 相位相关轻微稳像锁死背景，显著减少抖动画面 GIF 体积 30%–50%）。
 - **多切片并行编码 + 跨片统一帧率锁 + 运动自适应变帧**：主切片先压制并锁定同帧率，其余切片多线程并行压制（3–4× 提速且接缝绝不掉帧错拍），配合 `--motion-adaptive` 与 `0x3B → 0x21` 修补。
 - **11 种内置无缝动效 + 热加载自定义特效目录**：把自定义 `.py` 特效插件放入 `~/.steam-showcase/effects/`，工作台自动 AST 安全发现并渲染进动效网格。
 
 ### 3. 抠图、点数商店直解 & 代理 / 上传前预检
 - **`--bg auto` 与点数商店 / 社区市场链接直解**：不仅能抓取当前 Steam 主页背景与磨砂玻璃，还支持把 **Steam 点数商店链接** 或 **社区市场链接** 直接贴给 `--bg`，自动提取 1920px 高清图或 `.webm` 直链。
-- **`--blend ai / ai-static` 动漫 AI 抠图 + 环境光融合（Light Wrap）**：运行轻量 `isnet-anime.onnx`（首次缺模型必经用户确认，三源兜底 + MD5 校验），自动为人物边缘叠加背景环境反光与色温匹配，彻底消除「贴纸感」。
+- **`--blend ai / ai-static` 动漫 AI 抠图 + 破框 3D 视差 + 环境光融合**：运行轻量 `isnet-anime.onnx`（首次缺模型必经用户确认，三源兜底 + MD5 校验），内置 **等比补边推理（宽图不压扁）+ 全帧主体联合紧裁 + GIF 去抖动 + 发丝/臂弯残底净化 + 时序抗闪烁**，并支持 `--parallax-3d` 破框 3D 景深悬浮视差与边缘环境光包裹（Light Wrap），彻底消除「贴纸感」。
 - **代理透传 & 上传前预检（`preflight` / `slots`）**：自动继承系统代理或 `--proxy` 传给 Playwright Edge 与下载请求；上传前可一键体检连通性、登录态、展柜槽位与 `≤ 5 MB` 体积。
 
-### 4. 批量处理、MCP Server、社区规范与安全边界
+### 4. 批量处理、CLI 与本地安全边界
 - **文件夹批量处理（`batch`）**：一次处理整个素材目录或 `batch.json`，生成统一总览画廊 `batch_overview.html`。
-- **全命令 `--json` + 零依赖 MCP Server**：所有 CLI 命令支持 `--json` 机器可读输出；内置 `scripts/mcp_server.py`，支持 Claude Desktop / Cursor / Cherry Studio 等 MCP 客户端即插即用。
-- **本地安全边界**：严格 `127.0.0.1` + `Host`/`Origin` + 单次随机 `X-Studio-Token` + 路径白名单；另附 [CHANGELOG.md](./CHANGELOG.md)、[CONTRIBUTING.md](./CONTRIBUTING.md)、[SECURITY.md](./SECURITY.md) 与英文版 [SKILL_EN.md](./SKILL_EN.md)。
+- **完整命令行 CLI 与 `--json` 输出**：支持自动化脚本调用与结构化 JSON 状态返回。
+- **本地安全边界**：严格 `127.0.0.1` + `Host`/`Origin` + 单次随机 `X-Studio-Token` + 路径白名单；另附 [CHANGELOG.md](./CHANGELOG.md)、[CONTRIBUTING.md](./CONTRIBUTING.md) 与 [SECURITY.md](./SECURITY.md)。
 
 ---
 
@@ -74,33 +74,18 @@ python -B scripts/studio.py       # Windows 可直接双击 一键制作.bat（�
 pip install -e ".[all]"
 steam-showcase-studio             # 启动本地工作台
 steam-showcase --help             # CLI 入口
-steam-showcase-mcp                # MCP Server 入口
 ```
 
-### 方式 C：作为 AI Agent Skill 或 MCP Server 接入
-- **AI Agent Skill**：直接将本仓库目录导入 Antigravity / WorkBuddy (DeepSeek) / Claude Code / Cursor（入口 [SKILL.md](./SKILL.md)）。
-- **MCP Server**（Claude Desktop / Cursor / Cherry Studio）：
-```json
-{
-  "mcpServers": {
-    "steam-showcase-studio": {
-      "command": "python",
-      "args": ["-B", "/path/to/steam-showcase-studio/scripts/mcp_server.py"]
-    }
-  }
-}
-```
-
-### 方式 D：命令行 CLI 示例
+### 方式 C：命令行 CLI 示例
 ```bash
-# 1. 视频一键做成双联展柜（开启运动自适应变帧）并自动上传装柜
-python -B scripts/steam_showcase.py build -m artwork -i "clip.mp4" --motion-adaptive -o "out_artwork" --upload --auto-equip
+# 1. 视频一键做成双联展柜（开启轻微稳像 + 运动自适应变帧）并自动上传装柜
+python -B scripts/steam_showcase.py build -m artwork -i "clip.mp4" --stabilize --motion-adaptive -o "out_artwork" --upload --auto-equip
 
 # 2. 静态图导出无损 PNG 精选展柜
 python -B scripts/steam_showcase.py build -m featured -i "art.png" --static -o "out_static"
 
-# 3. AI 动漫抠图 + 自动同步 Steam 主页背景 + 边缘环境光融合
-python -B scripts/steam_showcase.py build -m artwork --bg auto --fg "char.png" --blend ai --light-wrap 0.35 --with-avatar -o "out_sync" --upload --auto-equip
+# 3. AI 动漫抠图 + 自动同步 Steam 主页背景 + 破框 3D 视差 + 边缘环境光融合
+python -B scripts/steam_showcase.py build -m artwork --bg auto --fg "char.png" --blend ai --parallax-3d --light-wrap 0.35 --with-avatar -o "out_sync" --upload --auto-equip
 
 # 4. 批量处理整个素材文件夹并生成 batch_overview.html
 python -B scripts/steam_showcase.py batch "./my_clips" -m artwork --motion-adaptive -o "./batch_out"

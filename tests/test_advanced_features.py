@@ -1,4 +1,4 @@
-"""Unit tests for motion-adaptive GIF delay, cutout light wrap, --json CLI, batch, custom effects hot-load, and MCP server."""
+"""Unit tests for motion-adaptive GIF delay, cutout light wrap, --json CLI, batch, and custom effects hot-load."""
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import mcp_server
 import steam_showcase
 from core.compositor import composite_foreground_frames
 from core.effects import apply_effect_pipeline, discover_user_effects, EffectContext
@@ -153,33 +152,6 @@ def apply(frames, ctx):
             self.assertEqual(res["data"]["succeeded"], 2)
             self.assertTrue((out_dir / "batch_overview.html").exists())
             self.assertTrue((out_dir / "batch_summary.json").exists())
-
-    def test_mcp_server_jsonrpc_protocol(self) -> None:
-        init_resp = mcp_server.handle_jsonrpc_message(
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}}
-        )
-        self.assertIsNotNone(init_resp)
-        self.assertEqual(init_resp["result"]["serverInfo"]["name"], "steam-showcase-studio")
-
-        # Notification returns None
-        notif = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        self.assertIsNone(notif)
-
-        tools_resp = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        tool_names = [t["name"] for t in tools_resp["result"]["tools"]]
-        self.assertIn("build_showcase", tool_names)
-        self.assertIn("fetch_steam_bg", tool_names)
-        self.assertIn("cutout_anime", tool_names)
-        self.assertIn("upload_showcase", tool_names)
-
-        # Call get_environment_info via MCP
-        call_resp = mcp_server.handle_jsonrpc_message(
-            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_environment_info", "arguments": {}}}
-        )
-        self.assertFalse(call_resp["result"]["isError"])
-        body = json.loads(call_resp["result"]["content"][0]["text"])
-        self.assertTrue(body["ok"])
-        self.assertIn("python", body["data"])
 
 
 if __name__ == "__main__":

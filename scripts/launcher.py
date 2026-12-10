@@ -30,11 +30,6 @@ def main() -> int:
 
         return steam_showcase.main(sys.argv[2:])
 
-    if len(sys.argv) >= 2 and sys.argv[1] == "--mcp":
-        import mcp_server
-
-        return mcp_server.main()
-
     import studio
 
     return studio.main(sys.argv[1:])

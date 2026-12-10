@@ -111,6 +111,10 @@ def _build_item_argv(spec: Dict[str, Any], out_dir: Path) -> List[str]:
         argv.append("--no-trim-fg")
     if spec.get("no_temporal_smooth"):
         argv.append("--no-temporal-smooth")
+    if spec.get("parallax_3d") and float(spec["parallax_3d"]) > 0:
+        argv += ["--parallax-3d", str(spec["parallax_3d"])]
+    if spec.get("stabilize") and float(spec["stabilize"]) > 0:
+        argv += ["--stabilize", str(spec["stabilize"])]
     if spec.get("title"):
         argv += ["--title", str(spec["title"])]
     if spec.get("subtitle"):

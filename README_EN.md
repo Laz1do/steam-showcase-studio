@@ -5,9 +5,9 @@
   <code>v1.0.2</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
-> All-in-one **Steam Profile Showcase Builder, MCP Server & Cross-Platform AI Agent Skill** — featuring a 4-language local web workbench (`ZH / EN / JA / RU`), slim single-file Windows `.exe` releases, `pipx` / PyPI packaging, and drop-in integration for Antigravity, WorkBuddy (DeepSeek), Claude Code, and Cursor.
+> All-in-one **Steam Profile Showcase Builder & 4-Language Local Web Workbench** (`ZH / EN / JA / RU`) — featuring slim single-file Windows `.exe` releases, `pipx` / Scoop installs, and zero-F12 auto-upload & auto-equip.
 
-Turn any local video, GIF, or static artwork into pixel-accurate Steam profile showcases: interactive slice guide overlay & drag-to-frame preview, motion-aware variable frame delay (`≤ 5 MB` with smoother motion), `0x3B → 0x21` hex patching, anime AI cutout with ambient edge light wrap, folder batch processing, and zero-F12 browser auto-upload & auto-equip.
+Turn any local video, GIF, or static artwork into pixel-accurate Steam profile showcases: interactive slice guide overlay & drag-to-frame preview, **camera stabilization** to lock background jitter and shrink GIF size, motion-aware variable frame delay (`≤ 5 MB` with smoother motion), `0x3B → 0x21` hex patching, **anime AI cutout with hair/arm cleanup, 3D depth parallax, and ambient edge light wrap**, folder batch processing, and zero-F12 browser auto-upload & auto-equip.
 
 ---
 
@@ -40,18 +40,18 @@ Turn any local video, GIF, or static artwork into pixel-accurate Steam profile s
 
 ### 2. Robust Media Decoding, Parallel Encoding & Seamless Loops
 - **Vertical Video, 4K, HDR & WebP/APNG Ready**: Fixes rotated phone video metadata (`90° / 270°`), downscales 4K video directly in FFmpeg, applies automatic HDR 10-bit BT.2020 -> sRGB tone mapping, and decodes animated `.webp` and `.apng`.
-- **Seamless Loops & Golden Segment Finder**: Built-in `--loop-mode crossfade|pingpong` and `--auto-loop` (low-res full-clip scan to pick the cleanest start/end loop boundary).
+- **Seamless Loops, Camera Stabilization & Golden Segment Finder**: Built-in `--loop-mode crossfade|pingpong`, `--auto-loop` (low-res full-clip scan for the cleanest loop seam), and `--stabilize` (2D FFT phase-correlation camera lock to cut shaky-clip GIF size by 30–50%).
 - **Parallel Multi-Slice Encoding + Cross-Slice FPS Lock**: Encodes the widest panel first to lock winning FPS, then encodes remaining slices concurrently via `ThreadPoolExecutor` (3–4× faster with zero seam desync), alongside `--motion-adaptive` VFR and `0x3B → 0x21` patching.
 - **11 Built-in Effects + Hot-Loaded Plugins**: Drop custom `.py` effects into `~/.steam-showcase/effects/` for automatic AST-safe discovery in the workbench.
 
 ### 3. AI Cutout, Points Shop / Market Resolver & Proxy / Pre-flight
 - **`--bg auto` & Points Shop / Community Market URLs**: Sync your active Steam profile background + frosted glass, or paste any **Steam Points Shop** or **Community Market** background URL directly into `--bg` to extract the full-res 1920px image or `.webm`.
-- **`--blend ai / ai-static` + Ambient Light Wrap**: Runs local `isnet-anime.onnx` (explicit user consent before download, 3-mirror fallback + MD5 check) with 2–4px background edge light wrap & color harmonization.
+- **`--blend ai / ai-static` + 3D Depth Parallax & Ambient Light Wrap**: Runs local `isnet-anime.onnx` (explicit user consent before download, 3-mirror fallback + MD5 check) with **aspect-preserving letterbox inference, union-bbox auto-trim for wide GIFs, GIF dither denoise, hair/arm pocket cleanup, color decontamination, temporal anti-flicker**, optional `--parallax-3d` floating 3D depth motion, and ambient edge light wrap.
 - **Automatic Proxy Forwarding & Upload Pre-flight (`preflight` / `slots`)**: Inherits OS/env proxy or `--proxy` into Playwright Edge and downloads; validates connectivity, login, showcase slots, and `≤ 5 MB` limits before batch upload.
 
-### 4. Batch Mode, `--json` CLI, Stdlib MCP Server & Governance
+### 4. Batch Mode, Scriptable CLI & Localhost Security
 - **Folder / `batch.json` Batch Processing** with unified `batch_overview.html`.
-- **Global `--json` & Zero-Dependency MCP Server** (`scripts/mcp_server.py`) + English agent skill ([SKILL_EN.md](./SKILL_EN.md)).
+- **Scriptable CLI & Global `--json`** output for external automation scripts.
 - **Localhost Security & Community Docs**: Strictly `127.0.0.1`, `Host`/`Origin`, per-session `X-Studio-Token`, path allowlist, plus [CHANGELOG.md](./CHANGELOG.md), [CONTRIBUTING.md](./CONTRIBUTING.md), and [SECURITY.md](./SECURITY.md).
 
 ---
@@ -71,35 +71,20 @@ python -B scripts/studio.py       # Windows: double-click 一键制作.bat | mac
 pip install -e ".[all]"
 steam-showcase-studio             # Local web workbench
 steam-showcase --help             # CLI
-steam-showcase-mcp                # MCP stdio server
 ```
 
-### Option C: AI Agent Skill or MCP Server
-- **AI Agent Skill**: Import this repository directory into Antigravity, WorkBuddy (DeepSeek), Claude Code, or Cursor (entry points: [SKILL_EN.md](./SKILL_EN.md) / [SKILL.md](./SKILL.md)).
-- **MCP Server** (Claude Desktop / Cursor / Cherry Studio):
-```json
-{
-  "mcpServers": {
-    "steam-showcase-studio": {
-      "command": "python",
-      "args": ["-B", "/path/to/steam-showcase-studio/scripts/mcp_server.py"]
-    }
-  }
-}
-```
-
-### Option D: CLI Examples
+### Option C: CLI Examples
 ```bash
-# Animated 2-piece Artwork Showcase with motion-adaptive delay + auto-upload & equip
-python -B scripts/steam_showcase.py build -m artwork -i "clip.mp4" --motion-adaptive -o "out_artwork" --upload --auto-equip
+# Animated 2-piece Artwork Showcase with stabilization + motion-adaptive delay + auto-upload & equip
+python -B scripts/steam_showcase.py build -m artwork -i "clip.mp4" --stabilize --motion-adaptive -o "out_artwork" --upload --auto-equip
 
-# AI anime cutout fused onto live Steam profile background with ambient edge light wrap
-python -B scripts/steam_showcase.py build -m artwork --bg auto --fg "char.png" --blend ai --light-wrap 0.35 --with-avatar -o "out_sync" --upload --auto-equip
+# AI anime cutout fused onto live Steam profile background with 3D depth parallax & ambient edge light wrap
+python -B scripts/steam_showcase.py build -m artwork --bg auto --fg "char.png" --blend ai --parallax-3d --light-wrap 0.35 --with-avatar -o "out_sync" --upload --auto-equip
 
 # Batch process an entire folder + generate batch_overview.html
 python -B scripts/steam_showcase.py batch "./my_clips" -m artwork --motion-adaptive -o "./batch_out"
 
-# Structured JSON output for scripts & AI agents
+# Structured JSON output for scripts
 python -B scripts/steam_showcase.py info --json
 python -B scripts/steam_showcase.py list-effects --json
 ```

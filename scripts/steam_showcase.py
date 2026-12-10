@@ -68,6 +68,7 @@ from core.media import (
     probe_video_info,
     resample_clip_fps,
     resolve_input_source,
+    stabilize_video_clip,
 )
 from core.preview import generate_preview_html, generate_waterfall_overview_html
 from core.specs import DEFAULT_TARGET_MB, ShowcaseSpec, get_spec
@@ -278,8 +279,13 @@ def cmd_build(args: argparse.Namespace) -> int:
     effect_names = [] if args.static else [e.strip() for e in (args.effect or "").split(",") if e.strip()]
     custom_effects = [] if args.static else (args.custom_effect or [])
     effect_params = _parse_effect_opts(args.effect_opt, args.effect_json)
+    eff_p3d = 0.0 if args.static else max(0.0, min(1.0, float(args.parallax_3d or 0.0)))
+    eff_stab = 0.0 if args.static else max(0.0, min(1.0, float(args.stabilize or 0.0)))
     wants_animation = (not args.static) and bool(
-        effect_names or custom_effects or (args.title and args.text_style in ("glow", "typewriter", "fade", "glitch"))
+        effect_names
+        or custom_effects
+        or eff_p3d > 0.0
+        or (args.title and args.text_style in ("glow", "typewriter", "fade", "glitch"))
     )
     decode_max_frames = 1 if args.static else args.max_frames
     eff_start = float(args.start or 0.0)
@@ -409,6 +415,12 @@ def cmd_build(args: argparse.Namespace) -> int:
                 max_frames=decode_max_frames,
                 proxy=args.proxy,
             )
+            if not args.static and len(fg_clip.frames) >= 3 and eff_stab > 0.0:
+                fg_clip, stab_info = stabilize_video_clip(fg_clip, strength=eff_stab)
+                if stab_info["applied"] > 0:
+                    print(
+                        f"      [前景稳像] 已锁定轻微抖动 (最大偏移={stab_info['max_shift_px']}px, 裁边={stab_info['crop_px']}px)"
+                    )
             if not args.static and len(fg_clip.frames) > 2 and args.loop_mode != "normal":
                 fg_clip = apply_loop_mode(fg_clip, mode=args.loop_mode, crossfade_sec=args.crossfade_sec)
             # Expand static bg to match animated fg or requested effect loop
@@ -441,6 +453,7 @@ def cmd_build(args: argparse.Namespace) -> int:
                 cutout_choke=args.cutout_choke,
                 temporal_smooth=0.0 if args.no_temporal_smooth else 0.65,
                 trim_fg=not args.no_trim_fg,
+                parallax_3d=eff_p3d,
             )
         elif len(frames) == 1 and wants_animation:
             n_syn = max(8, int(round((eff_duration or 4.0) * target_fps)))
@@ -475,6 +488,12 @@ def cmd_build(args: argparse.Namespace) -> int:
             max_frames=decode_max_frames,
             proxy=args.proxy,
         )
+        if not args.static and len(clip.frames) >= 3 and eff_stab > 0.0:
+            clip, stab_info = stabilize_video_clip(clip, strength=eff_stab)
+            if stab_info["applied"] > 0:
+                print(
+                    f"      [视频稳像] 已锁定轻微抖动 (最大偏移={stab_info['max_shift_px']}px, 裁边={stab_info['crop_px']}px)"
+                )
         if not args.static and len(clip.frames) > 2 and args.loop_mode != "normal":
             clip = apply_loop_mode(clip, mode=args.loop_mode, crossfade_sec=args.crossfade_sec)
 
@@ -549,6 +568,7 @@ def cmd_build(args: argparse.Namespace) -> int:
                 cutout_choke=args.cutout_choke,
                 temporal_smooth=0.0 if args.no_temporal_smooth else 0.65,
                 trim_fg=not args.no_trim_fg,
+                parallax_3d=eff_p3d,
             )
 
     # ------------------------------------------------------------------
@@ -756,6 +776,8 @@ def cmd_batch(args: argparse.Namespace) -> int:
         "cutout_choke": args.cutout_choke,
         "no_trim_fg": args.no_trim_fg,
         "no_temporal_smooth": args.no_temporal_smooth,
+        "parallax_3d": args.parallax_3d,
+        "stabilize": args.stabilize,
         "target_mb": args.target_mb,
     }
     summary = run_batch(
@@ -1004,13 +1026,13 @@ def _classify_error(exc: BaseException) -> Tuple[str, str]:
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
-                        help="输出严格结构化 JSON（供 AI Agent / 外部脚本零正则解析）")
+                        help="输出严格结构化 JSON（供外部脚本解析）")
     common.add_argument("--proxy", default=None,
                         help="可选：HTTP/SOCKS 代理地址（如 http://127.0.0.1:7890；留空自动继承系统代理，传 none 强制直连）")
 
     p = argparse.ArgumentParser(description="Steam 动态展柜全自动定制工具")
     p.add_argument("--json", action="store_true", default=False,
-                   help="输出严格结构化 JSON（供 AI Agent / 外部脚本零正则解析）")
+                   help="输出严格结构化 JSON（供外部脚本解析）")
     p.add_argument("--version", action="version", version=f"steam-showcase-studio {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -1073,6 +1095,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="禁用 AI 抠图后全帧主体联合包围盒自动紧裁（宽图默认自动紧裁防人物缩小）")
     b.add_argument("--no-temporal-smooth", action="store_true",
                    help="禁用多帧 AI 抠图时序抗闪烁滤波")
+    b.add_argument("--parallax-3d", nargs="?", const=0.55, default=0.0, type=float,
+                   help="破框 3D 视差景深动效强度 0.0~1.0（人物与背景反向微幅视差 + 景深虚化 + 悬浮投影，默认 0.55）")
+    b.add_argument("--stabilize", nargs="?", const=0.85, default=0.0, type=float,
+                   help="视频轻微稳像 / 背景锁定强度 0.0~1.0（消除轻微运镜抖动，显著减少 GIF 体积，默认 0.85）")
     b.add_argument("--download-ai-model", action="store_true", help="本地缺少 isnet-anime.onnx 时允许自动下载（国内镜像兜底）")
     b.add_argument("--no-download-ai-model", action="store_true", help="禁止自动下载 AI 抠图模型")
     b.add_argument("--ai-mirror", choices=["auto", "hf-mirror", "gh-proxy", "github"], default="auto",
@@ -1137,6 +1163,8 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--cutout-choke", type=float, default=None)
     bt.add_argument("--no-trim-fg", action="store_true")
     bt.add_argument("--no-temporal-smooth", action="store_true")
+    bt.add_argument("--parallax-3d", nargs="?", const=0.55, default=0.0, type=float)
+    bt.add_argument("--stabilize", nargs="?", const=0.85, default=0.0, type=float)
     bt.add_argument("--target-mb", type=float, default=DEFAULT_TARGET_MB)
     bt.set_defaults(func=cmd_batch)
 

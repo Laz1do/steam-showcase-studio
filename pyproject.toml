@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "steam-showcase-studio"
 version = "1.0.2"
-description = "All-in-one Steam Profile Showcase Builder, Local Web Workbench, MCP Server & Cross-Platform AI Agent Skill"
+description = "All-in-one Steam Profile Showcase Builder & 4-Language Local Web Workbench"
 readme = "README_EN.md"
 license = { file = "LICENSE" }
 authors = [{ name = "Laz1do", email = "Laz1do@users.noreply.github.com" }]
 requires-python = ">=3.10"
-keywords = ["steam", "showcase", "artwork", "gif", "anime-cutout", "mcp", "ai-skill"]
+keywords = ["steam", "showcase", "artwork", "gif", "anime-cutout", "steam-profile"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "License :: OSI Approved :: MIT License",
@@ -45,7 +45,6 @@ Releases = "https://github.com/Laz1do/steam-showcase-studio/releases"
 [project.scripts]
 steam-showcase-studio = "steam_showcase_studio.studio:main"
 steam-showcase = "steam_showcase_studio.steam_showcase:main"
-steam-showcase-mcp = "steam_showcase_studio.mcp_server:main"
 
 [tool.setuptools]
 packages = [

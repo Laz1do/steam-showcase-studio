@@ -15,6 +15,6 @@ body:
     id: proposal
     attributes:
       label: Proposed Solution
-      description: Describe how you imagine it working (CLI flags, Web UI, or MCP tool).
+      description: Describe how you imagine it working (Web UI or CLI flags).
     validations:
       required: true

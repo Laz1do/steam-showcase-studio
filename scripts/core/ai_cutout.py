@@ -5,11 +5,11 @@ Zero heavy rembg/numba/scipy dependencies: runs bit-identical preprocessing to `
 NumPy + Pillow + onnxruntime.
 
 Model lookup order:
-  1. `<skill_dir>/models/isnet-anime.onnx`
+  1. `<app_dir>/models/isnet-anime.onnx`
   2. `~/.steam-showcase/models/isnet-anime.onnx`
 
 Download policy:
-  - Never silently downloads the 176 MB model in non-interactive AI agent runs without
+  - Never silently downloads the 176 MB model in non-interactive runs without
     explicit user opt-in (`--download-ai-model` or interactive confirmation).
   - Supports automatic 3-source mirror fallback (hf-mirror -> gh-proxy -> GitHub) + MD5 check.
 """
@@ -93,7 +93,7 @@ def _download_with_mirrors(dst: Path, mirror: str = "auto", proxy: Optional[str]
         try:
             with requests.get(
                 url,
-                headers={"User-Agent": "steam-showcase-skill"},
+                headers={"User-Agent": "steam-showcase-studio"},
                 stream=True,
                 allow_redirects=True,
                 proxies=proxies,

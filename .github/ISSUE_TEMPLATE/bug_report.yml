@@ -23,8 +23,7 @@ body:
         - Windows Standalone (.exe from Releases)
         - Source (一键制作.bat / scripts/studio.py)
         - pipx / PyPI
-        - AI Agent Skill (Antigravity / WorkBuddy / Claude Code / Cursor)
-        - MCP Server (scripts/mcp_server.py)
+        - CLI (scripts/steam_showcase.py)
     validations:
       required: true
 

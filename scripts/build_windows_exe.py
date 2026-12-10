@@ -123,8 +123,6 @@ def main() -> int:
         "--hidden-import",
         "studio",
         "--hidden-import",
-        "mcp_server",
-        "--hidden-import",
         "core",
         "--hidden-import",
         "core.ai_cutout",

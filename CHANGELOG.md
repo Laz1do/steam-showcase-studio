@@ -41,5 +41,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - Hardened localhost security (`Host`/`Origin` validation, per-session `X-Studio-Token`, strict media path allowlist).
 - **Zero-F12 Steam Uploader, Proxy & Pre-flight Diagnostics**:
   - Playwright + Microsoft Edge persistent login, automatic proxy detection (`--proxy` / env / OS proxy), `preflight` environment & <=5MB validator, `slots` inspector, and automatic diagnostic error screenshots.
-- **AI Agent & Developer Ecosystem**:
-  - Global `--json` output across all CLI subcommands, zero-dependency stdio MCP server (`mcp_server.py`), custom effect hot-loading (`~/.steam-showcase/effects/`), batch folder / `batch.json` mode, PyPI wheel packaging, Scoop manifest, Windows single-file `.exe` CI, and full `pytest` + Playwright E2E + `ruff` CI.
+- **Batch, CLI & Distribution**:
+  - Global `--json` output across all CLI subcommands, custom effect hot-loading (`~/.steam-showcase/effects/`), batch folder / `batch.json` mode, PyPI wheel packaging, Scoop manifest, Windows single-file `.exe` CI, and full `pytest` + Playwright E2E + `ruff` CI.
