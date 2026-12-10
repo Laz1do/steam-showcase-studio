@@ -1,12 +1,12 @@
 {
-    "version": "1.0.3",
+    "version": "1.0.4",
     "description": "All-in-one Steam Profile Showcase Builder & 4-Language Local Web Workbench",
     "homepage": "https://github.com/Laz1do/steam-showcase-studio",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Laz1do/steam-showcase-studio/releases/download/v1.0.3/SteamShowcaseStudio-win64.exe",
-            "hash": "08bd6037557345ca3b59892f60e72c855c08788ae6eae5a80583ecf76177ea97"
+            "url": "https://github.com/Laz1do/steam-showcase-studio/releases/download/v1.0.4/SteamShowcaseStudio-win64.exe",
+            "hash": "f398502d12332a941dfab1b6ef04b782abfa5363bbd7231e1592f26f283eecfc"
         }
     },
     "bin": [
