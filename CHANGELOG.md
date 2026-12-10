@@ -4,6 +4,22 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.3] - 2026-12-10
+
+### Added
+- **3D Depth Parallax Motion (`--parallax-3d`)**: Counter-moving sub-pixel floating foreground, edge-anchored interior Steam background drift + subtle DOF bokeh (keeping all 4 showcase borders pixel-locked to the outer Steam profile background), and dynamic floating drop shadow. Automatically synthesizes looping animation even from static image + static Steam background.
+- **2D FFT Camera Stabilization (`--stabilize`)**: Zero-dependency phase-correlation stabilization that locks subtle camera shake / micro-drift with single-pass sub-pixel crop-in (zero black borders), reducing GIF inter-frame delta and shrinking file size by 30–50% on shaky clips.
+- **AI Anime Cutout Quality Pipeline (`--cutout-clean` / `--cutout-choke` / `--no-trim-fg` / `--no-temporal-smooth`)**:
+  - Aspect-ratio-preserving edge-replicate letterbox inference so wide horizontal or tall vertical GIFs are never squashed before `isnet-anime.onnx` segmentation.
+  - Union alpha bounding-box auto-trim across all frames so wide GIF subjects fill the showcase cleanly without camera jitter.
+  - Automatic 256-color GIF dither detection & edge-preserving mask-input denoise (keeping original RGB untouched).
+  - Local background-similarity hair/arm gap cleanup, optional edge choke, and foreground color decontamination (eliminating bright fringes without altering opaque interiors).
+  - Motion-adaptive 3-frame temporal alpha stabilization to eliminate 1-frame mask flicker on large-motion clips without ghosting fast limbs.
+- **Workbench UI Controls**: Added 4-language (`zh`/`en`/`ja`/`ru`) controls for hair/edge cleanup presets, subject auto-trim, temporal anti-flicker, 3D depth parallax, and video stabilization.
+
+### Removed
+- Removed AI Agent / MCP integration (`SKILL.md`, `SKILL_EN.md`, `scripts/mcp_server.py`, and `steam-showcase-mcp` entrypoint) to keep the package focused on Steam players and local workbench/CLI workflows.
+
 ## [1.0.2] - 2026-12-08
 
 ### Fixed

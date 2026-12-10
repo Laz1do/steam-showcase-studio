@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "steam-showcase-studio"
-version = "1.0.2"
+version = "1.0.3"
 description = "All-in-one Steam Profile Showcase Builder & 4-Language Local Web Workbench"
 readme = "README_EN.md"
 license = { file = "LICENSE" }
