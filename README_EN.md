@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="./README.md">简体中文</a> · <strong>English</strong><br>
-  <code>v1.0.3</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.4</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
 > All-in-one **Steam Profile Showcase Builder & 4-Language Local Web Workbench** (`ZH / EN / JA / RU`) — featuring slim single-file Windows `.exe` releases, `pipx` / Scoop installs, and zero-F12 auto-upload & auto-equip.

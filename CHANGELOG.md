@@ -4,6 +4,12 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.4] - 2026-12-10
+
+### Added
+- **In-Workbench Steam Mobile QR Sign-In (`http://127.0.0.1:18765/`)**: Sign in directly inside the local web workbench using Steam's official `IAuthenticationService` QR code flow with a zero-dependency ISO/IEC 18004 pure-Python SVG QR encoder and silent headless Edge cookie persistence — no separate Edge popup window required (retains a one-click Edge window fallback for password login).
+- **Non-Intrusive Update Reminder (Console + Workbench)**: Asynchronous GitHub Releases version check (3.5s timeout, 30-minute cache, silent offline fallback, `--no-update-check` opt-out) printing a clean console update notice on startup and displaying a subtle sidebar update pill in all 4 languages (`zh`/`en`/`ja`/`ru`) only when a newer stable release is available.
+
 ## [1.0.3] - 2026-12-10
 
 ### Added
