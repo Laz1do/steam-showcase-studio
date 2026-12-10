@@ -1120,6 +1120,92 @@
   .modal-desc { margin: 0; font-size: 13.5px; color: var(--text-2); line-height: 1.6; }
   .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
 
+  .qr-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 6px 0 2px;
+  }
+  .qr-box {
+    width: 236px;
+    height: 236px;
+    border-radius: 18px;
+    background: #FFFFFF;
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    overflow: hidden;
+  }
+  .qr-box svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    border-radius: 6px;
+  }
+  .qr-loading {
+    font-size: 13px;
+    color: var(--text-2);
+    text-align: center;
+    padding: 0 12px;
+  }
+  .qr-status {
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    background: var(--panel);
+    color: var(--text-2);
+    border: 1px solid var(--border);
+  }
+  .qr-status.scanned {
+    background: rgba(232, 76, 79, .10);
+    color: var(--accent);
+    border-color: rgba(232, 76, 79, .26);
+  }
+  .qr-status.ok {
+    background: rgba(34, 168, 97, .12);
+    color: #167a45;
+    border-color: rgba(34, 168, 97, .28);
+  }
+  .qr-status.warn {
+    background: rgba(217, 119, 6, .12);
+    color: #b45309;
+    border-color: rgba(217, 119, 6, .28);
+  }
+  .update-pill {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    width: 100%;
+    padding: 7px 10px;
+    margin-bottom: 6px;
+    border-radius: 10px;
+    background: rgba(232, 76, 79, .09);
+    border: 1px solid rgba(232, 76, 79, .24);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 160ms var(--ease), transform 160ms var(--ease);
+  }
+  .update-pill:hover {
+    background: rgba(232, 76, 79, .15);
+    transform: translateY(-1px);
+  }
+  .update-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px rgba(232, 76, 79, .22);
+    flex-shrink: 0;
+  }
+
   .log-view {
     background: var(--panel);
     box-shadow: var(--inset-well);
@@ -1271,6 +1357,13 @@
     </div>
 
     <div class="rail-footer">
+      <a class="update-pill" id="update-pill" href="https://github.com/Laz1do/steam-showcase-studio/releases/latest" target="_blank" rel="noopener noreferrer">
+        <span style="display:inline-flex;align-items:center;gap:7px;min-width:0;overflow:hidden;">
+          <span class="update-dot"></span>
+          <span id="update-pill-text" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
+        </span>
+        <svg class="ic ic-sm" style="width:13px;height:13px;flex-shrink:0;" viewBox="0 0 24 24"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+      </a>
       <a class="rail-link" href="https://github.com/Laz1do" target="_blank" rel="noopener noreferrer" title="GitHub · Laz1do">
         <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
         <span>github.com/Laz1do</span>
@@ -1605,6 +1698,31 @@
   </div>
 </div>
 
+<!-- 玻璃拟态浮层 3：Steam 手机扫码登录（无需弹出独立浏览器窗口） -->
+<div class="overlay-scrim" id="qr-login-scrim" onclick="if(event.target===this) closeQrLoginModal()">
+  <div class="glass-modal" style="max-width:420px;">
+    <div class="block-head">
+      <div>
+        <h3 class="modal-title" data-i18n="qr_title">Steam 手机扫码登录</h3>
+        <div class="block-hint" style="margin-top:4px;" data-i18n="qr_hint">用手机 Steam App 扫一扫确认，无需弹出独立浏览器窗口</div>
+      </div>
+    </div>
+    <div class="qr-stage">
+      <div class="qr-box" id="qr-svg-box">
+        <span class="qr-loading" data-i18n="qr_loading">正在获取官方二维码…</span>
+      </div>
+      <div class="qr-status" id="qr-status-pill" data-i18n="qr_waiting">等待手机扫码…</div>
+    </div>
+    <div class="modal-actions" style="justify-content:space-between;align-items:center;">
+      <button class="btn btn-ghost btn-compact" type="button" id="btn-qr-edge-fallback" onclick="switchToEdgeLogin()" data-i18n="qr_edge_fallback">改用 Edge 窗口登录</button>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-secondary btn-compact" type="button" id="btn-qr-refresh" onclick="refreshQrCode()" style="display:none;" data-i18n="qr_refresh">刷新二维码</button>
+        <button class="btn btn-secondary" type="button" onclick="closeQrLoginModal()" data-i18n="qr_close">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- 胶囊形玻璃 Toast -->
 <div class="toast" id="toast"></div>
 
@@ -1662,6 +1780,12 @@ const I18N = {
     st_login_full: '登录 Steam 账号', st_switch: '切换账号', st_logout: '退出登录',
     btn_open_dir: '打开文件夹', btn_open_preview: '完整预览页',
     btn_view_profile: '查看 Steam 主页', btn_edit_showcase: '前往 Steam 展柜设置',
+    qr_title: 'Steam 手机扫码登录', qr_hint: '用手机 Steam App 扫一扫确认，无需弹出独立浏览器窗口',
+    qr_loading: '正在获取官方二维码…', qr_waiting: '等待手机扫码…',
+    qr_scanned: '已扫码，请在手机 Steam App 点击确认…', qr_done: '登录成功，正在同步主页信息…',
+    qr_expired: '二维码已过期，请点击刷新', qr_err: '获取二维码失败，可重试或改用 Edge 登录',
+    qr_edge_fallback: '改用 Edge 窗口登录', qr_refresh: '刷新二维码', qr_close: '关闭',
+    update_avail: '发现新版本',
   },
   en: {
     page_title: 'Showcase Studio', nav_group: 'SHOWCASE', meta_dual: '2-Piece', meta_5panel: '5-Panel', meta_4panel: '4-Panel',
@@ -1713,6 +1837,12 @@ const I18N = {
     st_login_full: 'Sign In to Steam', st_switch: 'Switch Account', st_logout: 'Sign Out',
     btn_open_dir: 'Open Folder', btn_open_preview: 'Full Preview',
     btn_view_profile: 'View Steam Profile', btn_edit_showcase: 'Open Showcase Settings',
+    qr_title: 'Steam Mobile QR Sign-In', qr_hint: 'Scan with the Steam Mobile App — no separate browser popup needed',
+    qr_loading: 'Generating official QR code…', qr_waiting: 'Waiting for scan…',
+    qr_scanned: 'Scanned! Confirm sign-in in Steam Mobile App…', qr_done: 'Signed in! Syncing profile…',
+    qr_expired: 'QR code expired — click Refresh', qr_err: 'Failed to fetch QR code — retry or use Edge',
+    qr_edge_fallback: 'Use Edge Window', qr_refresh: 'Refresh QR', qr_close: 'Close',
+    update_avail: 'Update',
   },
   ja: {
     page_title: 'ショーケース工房', nav_group: 'ショーケース', meta_dual: '2分割', meta_5panel: '5分割', meta_4panel: '4分割',
@@ -1764,6 +1894,12 @@ const I18N = {
     st_login_full: 'Steam にログイン', st_switch: 'アカウント切替', st_logout: 'ログアウト',
     btn_open_dir: 'フォルダを開く', btn_open_preview: 'プレビューを開く',
     btn_view_profile: 'Steam プロフィールを見る', btn_edit_showcase: 'ショーケース設定へ',
+    qr_title: 'Steam モバイル QR ログイン', qr_hint: 'Steam モバイルアプリでスキャンして確認（別ウィンドウ不要）',
+    qr_loading: '公式 QR コードを取得中…', qr_waiting: 'スキャン待機中…',
+    qr_scanned: 'スキャン済！Steam アプリで承認してください…', qr_done: 'ログイン完了・同期中…',
+    qr_expired: 'QR コード期限切れ — 更新してください', qr_err: 'QR 取得失敗 — 再試行または Edge でログイン',
+    qr_edge_fallback: 'Edge ウィンドウでログイン', qr_refresh: 'QR 更新', qr_close: '閉じる',
+    update_avail: '新バージョン',
   },
   ru: {
     page_title: 'Showcase Studio', nav_group: 'ВИТРИНЫ', meta_dual: '2 части', meta_5panel: '5 частей', meta_4panel: '4 части',
@@ -1815,6 +1951,12 @@ const I18N = {
     st_login_full: 'Войти в Steam', st_switch: 'Сменить', st_logout: 'Выйти',
     btn_open_dir: 'Открыть папку', btn_open_preview: 'Полный просмотр',
     btn_view_profile: 'Профиль Steam', btn_edit_showcase: 'Настройки витрин',
+    qr_title: 'Вход по QR-коду Steam', qr_hint: 'Отсканируйте в приложении Steam Mobile — без отдельного окна браузера',
+    qr_loading: 'Загрузка официального QR-кода…', qr_waiting: 'Ожидание сканирования…',
+    qr_scanned: 'Код считан! Подтвердите вход в приложении Steam…', qr_done: 'Вход выполнен! Синхронизация…',
+    qr_expired: 'Срок QR-кода истёк — обновите', qr_err: 'Не удалось загрузить QR — повторите или откройте Edge',
+    qr_edge_fallback: 'Войти через Edge', qr_refresh: 'Обновить QR', qr_close: 'Закрыть',
+    update_avail: 'Обновление',
   },
 };
 
@@ -1910,6 +2052,7 @@ function applyLanguage() {
   document.querySelectorAll('[data-i18n-ph]').forEach(el => {
     el.placeholder = t(el.dataset.i18nPh);
   });
+  renderUpdatePill();
   document.getElementById('top-title').textContent = modeTitle(state.mode);
   document.getElementById('top-sub').textContent = modeSub(state.mode);
   document.getElementById('anim-hint').textContent = state.anim === 'static' ? t('anim_hint_st') : t('anim_hint_dyn');
@@ -2273,6 +2416,138 @@ async function verifySteamStatus(silent = false) {
 }
 
 async function startSteamLogin(force = false) {
+  return startSteamQrLogin(force);
+}
+
+let _qrPollTimer = null;
+let _qrActiveId = null;
+let _qrForceFlag = false;
+
+function _setQrBoxText(msg) {
+  const box = document.getElementById('qr-svg-box');
+  if (!box) return;
+  box.textContent = '';
+  const span = document.createElement('span');
+  span.className = 'qr-loading';
+  span.textContent = msg;
+  box.appendChild(span);
+}
+
+function _setQrStatus(text, cls = '') {
+  const pill = document.getElementById('qr-status-pill');
+  if (!pill) return;
+  pill.className = 'qr-status' + (cls ? ' ' + cls : '');
+  pill.textContent = text;
+}
+
+async function startSteamQrLogin(force = false) {
+  if (state.steamBusy || state.steamLoggingOut) return;
+  _qrForceFlag = Boolean(force);
+  clearTimeout(_qrPollTimer);
+  _qrActiveId = null;
+  closeAccountPopover();
+
+  const refreshBtn = document.getElementById('btn-qr-refresh');
+  _setQrBoxText(t('qr_loading'));
+  if (refreshBtn) refreshBtn.style.display = 'none';
+  _setQrStatus(t('qr_waiting'));
+  openModal('qr-login-scrim');
+
+  try {
+    const resp = await fetch('/api/steam/qr/start', {
+      method: 'POST',
+      headers: postHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ force: _qrForceFlag }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      _setQrBoxText(data.error || t('qr_err'));
+      _setQrStatus(t('qr_err'), 'warn');
+      if (refreshBtn) refreshBtn.style.display = 'inline-flex';
+      return;
+    }
+    _qrActiveId = data.qr_id;
+    const box = document.getElementById('qr-svg-box');
+    if (box) box.innerHTML = data.qr_svg;
+    _setQrStatus(t('qr_waiting'));
+    const intervalMs = Math.max(2000, Math.min(5000, (data.interval || 3) * 1000));
+    _qrPollTimer = setTimeout(() => pollSteamQrLogin(data.qr_id, intervalMs), 2200);
+  } catch (_) {
+    _setQrBoxText(t('qr_err'));
+    _setQrStatus(t('qr_err'), 'warn');
+    if (refreshBtn) refreshBtn.style.display = 'inline-flex';
+  }
+}
+
+async function pollSteamQrLogin(qrId, intervalMs = 2500) {
+  if (_qrActiveId !== qrId) return;
+  clearTimeout(_qrPollTimer);
+  try {
+    const resp = await fetch(`/api/steam/qr/poll?qr_id=${encodeURIComponent(qrId)}`);
+    const data = await resp.json();
+    if (_qrActiveId !== qrId) return;
+
+    const refreshBtn = document.getElementById('btn-qr-refresh');
+    if (data.status === 'rotated' && data.qr_svg) {
+      const box = document.getElementById('qr-svg-box');
+      if (box) box.innerHTML = data.qr_svg;
+      _setQrStatus(t('qr_waiting'));
+      _qrPollTimer = setTimeout(() => pollSteamQrLogin(qrId, intervalMs), intervalMs);
+      return;
+    }
+    if (data.status === 'scanned') {
+      _setQrStatus(t('qr_scanned'), 'scanned');
+      _qrPollTimer = setTimeout(() => pollSteamQrLogin(qrId, 1600), 1600);
+      return;
+    }
+    if (data.status === 'logged_in') {
+      _qrActiveId = null;
+      _setQrStatus(t('qr_done'), 'ok');
+      if (data.steam) state.steam = data.steam;
+      state.steamBusy = false;
+      renderSteamAccount();
+      setTimeout(() => closeModal('qr-login-scrim'), 450);
+      const who = (data.steam && data.steam.persona_name) ? data.steam.persona_name : 'Steam';
+      showToast(state.lang === 'zh' ? `已扫码登录 Steam：${who}` : `Signed in to Steam: ${who}`);
+      return;
+    }
+    if (data.status === 'expired' || data.status === 'error') {
+      _qrActiveId = null;
+      _setQrStatus(data.error || t('qr_expired'), 'warn');
+      if (refreshBtn) refreshBtn.style.display = 'inline-flex';
+      return;
+    }
+    _qrPollTimer = setTimeout(() => pollSteamQrLogin(qrId, intervalMs), intervalMs);
+  } catch (_) {
+    if (_qrActiveId === qrId) {
+      _qrPollTimer = setTimeout(() => pollSteamQrLogin(qrId, intervalMs), intervalMs);
+    }
+  }
+}
+
+function refreshQrCode() {
+  startSteamQrLogin(_qrForceFlag);
+}
+
+async function closeQrLoginModal() {
+  clearTimeout(_qrPollTimer);
+  const hadQr = Boolean(_qrActiveId);
+  _qrActiveId = null;
+  closeModal('qr-login-scrim');
+  if (hadQr) {
+    try {
+      await fetch('/api/steam/qr/cancel', { method: 'POST', headers: postHeaders() });
+    } catch (_) {}
+  }
+}
+
+async function switchToEdgeLogin() {
+  const force = _qrForceFlag;
+  await closeQrLoginModal();
+  await startSteamEdgeLogin(force);
+}
+
+async function startSteamEdgeLogin(force = false) {
   if (state.steamBusy || state.steamLoggingOut) return;
   const seq = ++state.steamOpSeq;
   state.steamVerifying = false;
@@ -2296,6 +2571,31 @@ async function startSteamLogin(force = false) {
   } catch (_) {
     showToast('请求启动登录失败');
   }
+}
+
+function renderUpdatePill() {
+  const pill = document.getElementById('update-pill');
+  const txt = document.getElementById('update-pill-text');
+  if (!pill || !txt) return;
+  const u = state.updateInfo;
+  if (!u || !u.available) {
+    pill.style.display = 'none';
+    return;
+  }
+  const ver = u.latest_tag || ('v' + (u.latest_version || ''));
+  txt.textContent = `${t('update_avail')} ${ver}`;
+  pill.href = u.release_url || 'https://github.com/Laz1do/steam-showcase-studio/releases/latest';
+  pill.style.display = 'flex';
+}
+
+async function checkUpdateSilent() {
+  try {
+    const resp = await fetch('/api/update-check');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    state.updateInfo = data;
+    renderUpdatePill();
+  } catch (_) {}
 }
 
 async function pollSteamAuth() {
@@ -3090,6 +3390,7 @@ async function init() {
   if (data.initial_media) {
     setImportedMedia(data.initial_media);
   }
+  checkUpdateSilent();
 }
 init();
 </script>

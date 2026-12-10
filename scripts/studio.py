@@ -40,6 +40,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from PIL import Image
 
+from core import __version__
 from core.ai_cutout import is_model_available
 from core.effects import discover_user_effects, resolve_user_effects_dir
 from core.media import (
@@ -51,9 +52,12 @@ from core.media import (
     resolve_input_source,
 )
 from core.steam_bg_resolver import is_steam_bg_page_url, resolve_steam_bg_url
+from core.steam_qr_auth import begin_qr_login, finalize_qr_tokens_to_cookies, poll_qr_login
+from core.update_check import check_for_update
 from core.uploader import (
     check_steam_session,
     fetch_current_profile_background,
+    inject_steam_cookies_into_profile,
     list_steam_showcase_slots,
     login_steam_account,
     logout_steam_account,
@@ -87,8 +91,10 @@ ALLOWED_DIRS: Set[Path] = set()
 STEAM_BG_PREVIEW_CACHE: Optional[Dict[str, Any]] = None
 STATE_LOCK = threading.Lock()
 STEAM_LOCK = threading.Lock()
+QR_LOCK = threading.Lock()
 STEAM_LOGIN_CANCEL = threading.Event()
 INPROC_BUILD_LOCK = threading.Lock()
+QR_LOGIN_STATE: Optional[Dict[str, Any]] = None
 STEAM_AUTH: Dict[str, Any] = {
     "busy": False,
     "action": None,
@@ -625,6 +631,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self) -> None:  # noqa: N802
+        global QR_LOGIN_STATE, STEAM_BG_PREVIEW_CACHE
         if not self._is_local_request():
             self._send_json({"error": "Forbidden Host/Origin"}, 403)
             return
@@ -651,6 +658,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     init_media = None
             steam_state = read_cached_steam_session()
             self._send_json({
+                "version": __version__,
                 "gifsicle": bool(find_gifsicle()),
                 "ai_model": is_model_available(),
                 "edge_profile": bool(steam_state.get("logged_in")),
@@ -667,6 +675,87 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "custom_effects": discover_user_effects(),
                 "effects_dir": str(resolve_user_effects_dir()),
             })
+            return
+
+        if parsed.path == "/api/update-check":
+            qs = parse_qs(parsed.query)
+            force_chk = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")
+            self._send_json(check_for_update(current_version=__version__, force=force_chk))
+            return
+
+        if parsed.path == "/api/steam/qr/poll":
+            qs = parse_qs(parsed.query)
+            qr_id = (qs.get("qr_id") or [""])[0].strip()
+            with QR_LOCK:
+                cur = dict(QR_LOGIN_STATE) if QR_LOGIN_STATE else None
+            if not cur or (qr_id and cur.get("qr_id") != qr_id):
+                self._send_json({"ok": False, "status": "expired", "error": "二维码会话已关闭或过期"})
+                return
+            try:
+                res = poll_qr_login(cur["client_id"], cur["request_id"])
+            except Exception as e:
+                self._send_json({"ok": True, "status": "waiting", "error": str(e)})
+                return
+
+            st = res.get("status")
+            if st == "rotated":
+                with QR_LOCK:
+                    if QR_LOGIN_STATE and QR_LOGIN_STATE.get("qr_id") == cur["qr_id"]:
+                        QR_LOGIN_STATE["client_id"] = res["client_id"]
+                        QR_LOGIN_STATE["challenge_url"] = res["challenge_url"]
+                        QR_LOGIN_STATE["qr_svg"] = res["qr_svg"]
+                self._send_json({
+                    "ok": True,
+                    "qr_id": cur["qr_id"],
+                    "status": "rotated",
+                    "qr_svg": res["qr_svg"],
+                    "challenge_url": res["challenge_url"],
+                })
+                return
+
+            if st == "confirmed":
+                try:
+                    steam_id, cookies = finalize_qr_tokens_to_cookies(
+                        refresh_token=res["refresh_token"],
+                        access_token=res.get("access_token") or "",
+                    )
+                    with STEAM_LOCK:
+                        ident = inject_steam_cookies_into_profile(
+                            cookies,
+                            steam_id_hint=steam_id,
+                            account_name=res.get("account_name") or "",
+                            force_clean=bool(cur.get("force")),
+                        )
+                        STEAM_BG_PREVIEW_CACHE = None
+                    with QR_LOCK:
+                        QR_LOGIN_STATE = None
+                    STEAM_AUTH.update({
+                        "busy": False,
+                        "action": "qr_login",
+                        "status": "done",
+                        "message": f"已登录 Steam：{ident.get('persona_name') or 'Steam 账号'}",
+                        "result": ident,
+                    })
+                    self._send_json({
+                        "ok": True,
+                        "status": "logged_in",
+                        "steam": ident,
+                        "steam_auth": dict(STEAM_AUTH),
+                    })
+                except Exception as e:
+                    with QR_LOCK:
+                        QR_LOGIN_STATE = None
+                    self._send_json({"ok": False, "status": "error", "error": str(e)}, 500)
+                return
+
+            if st == "expired":
+                with QR_LOCK:
+                    if QR_LOGIN_STATE and QR_LOGIN_STATE.get("qr_id") == cur["qr_id"]:
+                        QR_LOGIN_STATE = None
+                self._send_json({"ok": True, "status": "expired"})
+                return
+
+            self._send_json({"ok": True, "qr_id": cur["qr_id"], "status": st})
             return
 
         if parsed.path == "/api/steam/status":
@@ -701,7 +790,6 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/steam/bg-preview":
-            global STEAM_BG_PREVIEW_CACHE
             qs = parse_qs(parsed.query)
             custom_url = (qs.get("url") or [""])[0].strip()
             refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
@@ -829,6 +917,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self) -> None:  # noqa: N802
+        global QR_LOGIN_STATE, STEAM_BG_PREVIEW_CACHE
         if not self._check_post_security():
             return
 
@@ -896,6 +985,50 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(e)}, 400)
             return
 
+        if parsed.path == "/api/steam/qr/start":
+            if _has_running_job():
+                self._send_json({"error": "当前有展柜任务正在执行，请等待完成后再登录 Steam"}, 409)
+                return
+            if STEAM_AUTH["busy"]:
+                self._send_json({"error": "当前已有浏览器登录窗口正在等待，请先完成或取消"}, 409)
+                return
+            try:
+                data = json.loads(body.decode("utf-8")) if body else {}
+            except Exception:
+                data = {}
+            force_relogin = bool(data.get("force", False))
+            try:
+                sess_info = begin_qr_login()
+                qr_id = uuid.uuid4().hex[:12]
+                with QR_LOCK:
+                    QR_LOGIN_STATE = {
+                        "qr_id": qr_id,
+                        "client_id": sess_info["client_id"],
+                        "request_id": sess_info["request_id"],
+                        "challenge_url": sess_info["challenge_url"],
+                        "qr_svg": sess_info["qr_svg"],
+                        "interval": sess_info["interval"],
+                        "force": force_relogin,
+                        "created_at": sess_info["created_at"],
+                    }
+                self._send_json({
+                    "ok": True,
+                    "qr_id": qr_id,
+                    "qr_svg": sess_info["qr_svg"],
+                    "challenge_url": sess_info["challenge_url"],
+                    "interval": sess_info["interval"],
+                    "status": "waiting",
+                })
+            except Exception as e:
+                self._send_json({"error": f"获取 Steam 二维码失败：{e}"}, 502)
+            return
+
+        if parsed.path == "/api/steam/qr/cancel":
+            with QR_LOCK:
+                QR_LOGIN_STATE = None
+            self._send_json({"ok": True})
+            return
+
         if parsed.path == "/api/steam/login":
             if _has_running_job():
                 self._send_json({"error": "当前有展柜任务正在执行，请等待完成后再登录 Steam"}, 409)
@@ -930,7 +1063,6 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/steam/logout":
-            global STEAM_BG_PREVIEW_CACHE
             if _has_running_job():
                 self._send_json({"error": "当前有展柜任务正在执行，请等待完成后再退出登录"}, 409)
                 return
@@ -1018,7 +1150,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--port", type=int, default=None, help="指定端口（默认优先使用 18765，占用则自动分配）")
     ap.add_argument("--open", action="store_true", help="兼容参数：启动后自动打开默认浏览器（现已为默认行为）")
     ap.add_argument("--no-browser", action="store_true", help="不自动打开浏览器（用于服务器、终端或自动化测试）")
+    ap.add_argument("--no-update-check", action="store_true", help="启动时不检查 GitHub 新版本")
     args = ap.parse_args(argv)
+
+    if args.no_update_check or args.port == 0:
+        os.environ.setdefault("STEAM_SHOWCASE_NO_UPDATE_CHECK", "1")
 
     _cleanup_old_staging()
 
@@ -1038,12 +1174,27 @@ def main(argv: Optional[list[str]] = None) -> int:
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}/"
     print("================================================")
-    print("  Steam 展柜工坊已启动（关闭此窗口即退出）")
+    print(f"  Steam 展柜工坊 v{__version__} 已启动（关闭此窗口即退出）")
     print("  工作台地址:")
     print()
     print(f"  {url}")
     print()
     print("================================================", flush=True)
+
+    def _bg_console_update_check() -> None:
+        info = check_for_update(current_version=__version__)
+        if info.get("available"):
+            latest = info.get("latest_version") or info.get("latest_tag") or ""
+            rel_url = info.get("release_url") or ""
+            print(
+                f"\n  [更新提示] 发现新版本 v{latest}（当前 v{__version__}）\n"
+                f"  下载地址: {rel_url}\n",
+                flush=True,
+            )
+
+    if os.environ.get("STEAM_SHOWCASE_NO_UPDATE_CHECK", "").strip().lower() not in ("1", "true", "yes"):
+        threading.Thread(target=_bg_console_update_check, daemon=True).start()
+
     if not args.no_browser:
         webbrowser.open(url)
     try:

@@ -1139,6 +1139,56 @@ def login_steam_account(
                 _save_session_meta(prof, {"logged_in": False})
 
 
+def inject_steam_cookies_into_profile(
+    cookies: List[Dict[str, Any]],
+    steam_id_hint: str = "",
+    account_name: str = "",
+    force_clean: bool = False,
+    profile_dir: Optional[Path] = None,
+    proxy: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Silently persist Steam session cookies (from QR login) into the isolated Edge profile in headless mode.
+
+    Zero visible browser window pops up; subsequent upload/equip/BG-sync calls work natively.
+    """
+    prof = resolve_profile_dir(profile_dir)
+    if force_clean and prof.exists():
+        shutil.rmtree(prof, ignore_errors=True)
+    prof.mkdir(parents=True, exist_ok=True)
+
+    sync_playwright = _ensure_playwright()
+    with sync_playwright() as p:
+        context = _launch_persistent_edge(p, prof, headless=True, proxy=proxy)
+        try:
+            if cookies:
+                context.add_cookies(cookies)
+            page = context.pages[0] if context.pages else context.new_page()
+            ident: Dict[str, Any] = {
+                "logged_in": True,
+                "steam_id": steam_id_hint or None,
+                "persona_name": account_name or (f"Steam ({steam_id_hint[-4:]})" if steam_id_hint else "Steam 账号"),
+                "avatar_url": None,
+                "profile_url": f"https://steamcommunity.com/profiles/{steam_id_hint}/" if steam_id_hint else PROFILE_HOME_URL,
+            }
+            try:
+                page.goto(PROFILE_HOME_URL, wait_until="domcontentloaded", timeout=25000)
+                page.wait_for_timeout(1200)
+                live = _extract_steam_identity(page, fallback_steamid=steam_id_hint or _get_steam_login_cookie_id(context))
+                if live.get("logged_in"):
+                    ident.update({k: v for k, v in live.items() if v})
+                    ident["logged_in"] = True
+            except Exception:
+                # Cookies are already persisted into the Edge profile even if profile fetch was slow
+                pass
+            _save_session_meta(prof, ident)
+            return ident
+        finally:
+            try:
+                context.close()
+            except Exception:
+                pass
+
+
 def list_steam_showcase_slots(
     profile_dir: Optional[Path] = None,
     proxy: Optional[str] = None,
