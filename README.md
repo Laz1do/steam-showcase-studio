@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>简体中文</strong> · <a href="./README_EN.md">English</a><br>
-  <code>v1.0.4</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.5</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
 > 一站式 **Steam 个人资料动态 / 静态展柜定制工具**（支持 4 国语言极简本地网页工作台、Windows 免安装单文件 `.exe`、`pipx` / Scoop 一键安装，以及零 F12 自动上传装柜）。

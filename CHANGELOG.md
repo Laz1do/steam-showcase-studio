@@ -4,6 +4,14 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.5] - 2026-12-11
+
+### Fixed
+- **Live Steam Profile Background Auto-Calibration**: Upgraded `fetch_current_profile_background()` to measure the user's real Steam profile DOM at `1920×1080` (`header_height`, `content_top_rel`, per-slot showcase coordinates, and `full_width_background` status). `--bg auto` now automatically compensates for taller headers (multi-line bio / custom themes) and target slot positions, eliminating vertical showcase border misalignment.
+- **Exact Vertical Offsets for All 5 Showcase Modes**: Corrected `bg_offset_y` / `inner_offset_y` in `specs.py` against live Valve `profilev2.css`: `featured`/`artwork` (`256/16`), `screenshot` (`301/61`), `workshop` (`380/140`, `626px` display width), and `guide` (`376/136`).
+- **Steam Animated Background CSS Width Normalization & Zero Vertical Stretch**: Normalized non-1920px animated `.webm`/`.mp4` backgrounds (e.g., `1280×720`, `2560×1440`) to Steam's forced `1920px` CSS video width before cropping, kept Original Size static backgrounds 1:1 native, and clamped output height when requested `--height` exceeds available background bottom height instead of vertically stretching.
+- **Full-Screen (`full_width_background`) Alignment Warning & Fine-Tune Controls**: Added inline 4-language (`zh`/`en`/`ja`/`ru`) workbench warnings + direct link to Steam background settings when Steam's Full Screen background mode is detected (which breaks border alignment on 125%/150% DPI laptops and 2K/4K screens), 1:1 exact background crop preview in the workbench, `--bg-dx`/`--bg-dy`/`--bg-render-width` fine-tuning, and pixel-accurate `preview.html` layout simulation.
+
 ## [1.0.4] - 2026-12-10
 
 ### Added
