@@ -47,6 +47,7 @@ from core.compositor import (
     extract_avatar_frames,
     extract_bg_showcase_frames,
     fit_image_to_canvas,
+    normalize_bg_frame_for_steam,
     overlay_text_and_watermark,
     slice_frames_for_showcase,
 )
@@ -71,7 +72,7 @@ from core.media import (
     stabilize_video_clip,
 )
 from core.preview import generate_preview_html, generate_waterfall_overview_html
-from core.specs import DEFAULT_TARGET_MB, ShowcaseSpec, get_spec
+from core.specs import DEFAULT_TARGET_MB, ShowcaseSpec, get_spec, resolve_calibrated_bg_coords
 from core.steam_bg_resolver import is_steam_bg_page_url, resolve_steam_bg_url
 from core.uploader import (
     check_steam_session,
@@ -297,6 +298,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     avatar_preview_rel: Optional[str] = None
     exact_loop_seconds: Optional[float] = None
     bg_crop_info = None
+    bg_calibration: Optional[dict] = None
 
     # ------------------------------------------------------------------
     # Path 1: Steam Background Seamless Alignment / Fusion (--bg)
@@ -358,19 +360,53 @@ def cmd_build(args: argparse.Namespace) -> int:
             # Static background: synthesize frames if effects or animated foreground are present
             target_fps = float(args.fps or 15.0)
 
+        # Live-calibrate showcase alignment from Steam profile telemetry (header height, target slot, full-width check)
+        is_anim_bg = (bg_clip.source_kind == "video") or (len(bg_clip.frames) > 1)
+        norm_bg0 = normalize_bg_frame_for_steam(
+            bg_clip.frames[0], is_animated=is_anim_bg, render_width=args.bg_render_width
+        )
+        bg_calibration = resolve_calibrated_bg_coords(
+            spec,
+            auto_bg_meta,
+            equip_slot=args.equip_slot,
+            bg_x=args.bg_x,
+            bg_y=args.bg_y,
+            bg_dx=args.bg_dx,
+            bg_dy=args.bg_dy,
+            bg_height_px=norm_bg0.height,
+        )
+        if auto_bg_meta:
+            hdr_h = bg_calibration["header_height"]
+            hdr_d = bg_calibration["header_delta"]
+            cal_src = bg_calibration["calibration_source"]
+            print(
+                f"      [背景对齐校准] 主页头部高度={hdr_h}px (偏移 {hdr_d:+d}px) | "
+                f"目标槽位=#{bg_calibration['target_slot'] or 1} | 裁切起点 Y={bg_calibration['effective_y']}px ({cal_src})"
+            )
+        if norm_bg0.size != bg_clip.frames[0].size:
+            print(
+                f"      [背景规范缩放] 原始背景 {bg_clip.frames[0].width}x{bg_clip.frames[0].height} -> "
+                f"Steam 渲染尺度 {norm_bg0.width}x{norm_bg0.height}（保证 1:1 无缝对齐）"
+            )
+        for warn_msg in bg_calibration.get("warnings") or []:
+            print(f"      [对齐提醒] {warn_msg}")
+
         frames, bg_crop_info = extract_bg_showcase_frames(
             bg_clip,
             spec,
             target_height=args.height,
-            bg_x=args.bg_x,
-            bg_y=args.bg_y,
+            bg_x=bg_calibration["bg_x"],
+            bg_y=bg_calibration["bg_y"],
             glass_blur=eff_glass,
             glass_dark=eff_glass_dark,
+            bg_dx=args.bg_dx,
+            bg_dy=args.bg_dy,
+            bg_render_width=args.bg_render_width,
         )
 
         # Optional aligned 164x164 avatar export
         if args.with_avatar:
-            av_frames = extract_avatar_frames(bg_clip)
+            av_frames = extract_avatar_frames(bg_clip, bg_render_width=args.bg_render_width)
             if len(av_frames) == 1:
                 av_path = out_dir / "avatar.png"
                 av_frames[0].save(av_path)
@@ -703,6 +739,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         profile_name=args.profile_name,
         extra_meta={
             "bg_crop": bg_crop_info,
+            "bg_calibration": bg_calibration,
             "effects": effect_names,
             "custom_effects": custom_effects,
             "loop_mode": args.loop_mode,
@@ -1068,7 +1105,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Background fusion options
     b.add_argument("--bg-x", type=int, default=None, help="手动指定背景裁切起点 X（默认 1920 图为 495）")
-    b.add_argument("--bg-y", type=int, default=None, help="手动指定背景裁切起点 Y（默认 256）")
+    b.add_argument("--bg-y", type=int, default=None, help="手动指定背景裁切起点 Y（默认按展柜类型自动计算）")
+    b.add_argument("--bg-dx", type=int, default=0, help="背景对齐水平微调像素（在自动校准基础上叠加，正值向右）")
+    b.add_argument("--bg-dy", type=int, default=0, help="背景对齐垂直微调像素（在自动校准基础上叠加，正值向下）")
+    b.add_argument("--bg-render-width", type=int, default=None,
+                   help="可选：按指定 Steam 渲染宽度(px)缩放背景（动态视频背景默认自动按 Steam 1920px 规范对齐）")
     b.add_argument("--glass", type=float, default=0.0, help="模拟游戏主题磨砂玻璃模糊半径（--bg auto 时自动检测）")
     b.add_argument("--glass-dark", type=float, default=0.30, help="磨砂玻璃暗化系数（默认 0.30）")
     b.add_argument("--no-auto-glass", action="store_true", help="--bg auto 时不自动套用主页游戏主题磨砂玻璃")

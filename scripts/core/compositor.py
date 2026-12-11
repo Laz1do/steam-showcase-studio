@@ -14,6 +14,7 @@ from .specs import (
     AVATAR_OFFSET_X_FROM_CENTER,
     AVATAR_OFFSET_Y,
     AVATAR_SIZE,
+    STEAM_STANDARD_BG_WIDTH,
     ShowcaseSpec,
     compute_bg_showcase_box,
 )
@@ -120,6 +121,35 @@ def _tile_if_repeating(frame: Image.Image) -> Image.Image:
     return frame
 
 
+def normalize_bg_frame_for_steam(
+    frame: Image.Image,
+    is_animated: bool = False,
+    render_width: Optional[int] = None,
+) -> Image.Image:
+    """Normalize a Steam profile background frame to the exact CSS pixel width Steam renders.
+
+    Valve's live profilev2.css rules:
+      - `.profile_animated_background > video { width: 1920px; left: 50%; transform: translateX(-50%); }`
+        forces ALL animated `.webm`/`.mp4` backgrounds (even 1280x720, 1600x900, or 2560x1440 files)
+        to render at 1920 CSS px wide on <=1920px screens!
+      - Static images in Original Size mode (`background-size: auto; background-position: 49.999% 0`)
+        render at native 1:1 pixels centered horizontally (unless `render_width` is explicitly requested).
+      - Square `<= 512x512` backgrounds tile seamlessly across 1920x1600.
+    """
+    im = _tile_if_repeating(frame.convert("RGBA"))
+    w, h = im.size
+    target_w: Optional[int] = None
+    if render_width is not None and int(render_width) > 0:
+        target_w = int(render_width)
+    elif is_animated and w != STEAM_STANDARD_BG_WIDTH:
+        target_w = STEAM_STANDARD_BG_WIDTH
+
+    if target_w and w != target_w and w > 0:
+        target_h = max(1, int(round(h * (target_w / float(w)))))
+        im = im.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    return im
+
+
 def extract_bg_showcase_frames(
     bg_clip: MediaClip,
     spec: ShowcaseSpec,
@@ -128,34 +158,54 @@ def extract_bg_showcase_frames(
     bg_y: Optional[int] = None,
     glass_blur: float = 0.0,
     glass_dark: float = 0.30,
+    bg_dx: int = 0,
+    bg_dy: int = 0,
+    bg_render_width: Optional[int] = None,
 ) -> Tuple[List[Image.Image], Tuple[int, int, int, int]]:
     """Crop the showcase window from a Steam static or animated profile background.
 
-    Applies optional frosted glass simulation (blur + dark tint) to the full frame BEFORE cropping
-    to prevent dark border artifacts and match Steam game-theme translucent panels.
+    Applies Steam CSS width normalization (1920px for animated `.webm`/`.mp4` backgrounds),
+    optional frosted glass simulation BEFORE cropping (preventing dark border artifacts),
+    and strictly preserves 1:1 aspect ratio without vertical stretching when `target_height > avail_h`.
     """
-    sample = _tile_if_repeating(bg_clip.frames[0])
+    is_anim_bg = (bg_clip.source_kind == "video") or (len(bg_clip.frames) > 1)
+    sample = normalize_bg_frame_for_steam(
+        bg_clip.frames[0], is_animated=is_anim_bg, render_width=bg_render_width
+    )
     bg_w, bg_h = sample.size
-    x, y, crop_w, avail_h = compute_bg_showcase_box(bg_w, bg_h, spec, bg_x=bg_x, bg_y=bg_y)
-
-    if target_height is not None and target_height > 0:
-        if spec.key == "workshop":
-            # Map requested workshop canvas height back to 630px profile scale
-            scale_ratio = spec.canvas_width / max(1, crop_w)
-            crop_h = max(1, min(avail_h, int(round(target_height / scale_ratio))))
-        else:
-            crop_h = max(1, min(avail_h, target_height))
-    else:
-        crop_h = min(avail_h, 800)
-
-    out_frames: List[Image.Image] = []
-    out_w = spec.canvas_width
-    out_h = target_height if (target_height and target_height > 0) else (
-        int(round(crop_h * (spec.canvas_width / crop_w))) if spec.key == "workshop" else crop_h
+    x, y, crop_w, avail_h = compute_bg_showcase_box(
+        bg_w, bg_h, spec, bg_x=bg_x, bg_y=bg_y, bg_dx=bg_dx, bg_dy=bg_dy
     )
 
+    if spec.key == "workshop":
+        scale_ratio = spec.canvas_width / max(1, crop_w)
+        if target_height is not None and target_height > 0:
+            req_crop_h = max(1, int(round(target_height / scale_ratio)))
+            crop_h = min(avail_h, req_crop_h)
+        else:
+            crop_h = min(avail_h, 800)
+        out_w = spec.canvas_width
+        # Strictly preserve uniform aspect ratio — never vertically stretch past avail_h!
+        out_h = max(1, int(round(crop_h * scale_ratio)))
+    else:
+        if target_height is not None and target_height > 0:
+            crop_h = max(1, min(avail_h, int(target_height)))
+        else:
+            crop_h = min(avail_h, 800)
+        out_w = spec.canvas_width
+        # Strictly lock 1:1 pixel height to crop_h (zero vertical stretching!)
+        out_h = crop_h
+
+    if target_height is not None and target_height > 0 and out_h < int(target_height):
+        print(
+            f"      [背景对齐] 请求高度 {int(target_height)}px 超出背景底部可用范围({avail_h}px)，"
+            f"已自动锁定为 {out_h}px 以保持与主页背景 1:1 像素对齐（避免拉伸错位）。",
+            flush=True,
+        )
+
+    out_frames: List[Image.Image] = []
     for raw in bg_clip.frames:
-        f = _tile_if_repeating(raw.convert("RGBA"))
+        f = normalize_bg_frame_for_steam(raw, is_animated=is_anim_bg, render_width=bg_render_width)
         if glass_blur > 0:
             f = f.filter(ImageFilter.GaussianBlur(radius=glass_blur))
             if glass_dark > 0:
@@ -170,16 +220,25 @@ def extract_bg_showcase_frames(
     return out_frames, (x, y, crop_w, crop_h)
 
 
-def extract_avatar_frames(bg_clip: MediaClip, bg_x_override: Optional[int] = None) -> List[Image.Image]:
+def extract_avatar_frames(
+    bg_clip: MediaClip,
+    bg_x_override: Optional[int] = None,
+    bg_render_width: Optional[int] = None,
+) -> List[Image.Image]:
     """Extract the aligned 164x164 Steam avatar from a profile background."""
-    sample = _tile_if_repeating(bg_clip.frames[0])
+    is_anim_bg = (bg_clip.source_kind == "video") or (len(bg_clip.frames) > 1)
+    sample = normalize_bg_frame_for_steam(
+        bg_clip.frames[0], is_animated=is_anim_bg, render_width=bg_render_width
+    )
     bg_w, bg_h = sample.size
     ax = (bg_w // 2 + AVATAR_OFFSET_X_FROM_CENTER) if bg_x_override is None else bg_x_override
     ay = AVATAR_OFFSET_Y
     ax = max(0, min(ax, max(0, bg_w - AVATAR_SIZE)))
     ay = max(0, min(ay, max(0, bg_h - AVATAR_SIZE)))
     return [
-        _tile_if_repeating(f.convert("RGBA")).crop((ax, ay, ax + AVATAR_SIZE, ay + AVATAR_SIZE))
+        normalize_bg_frame_for_steam(f, is_animated=is_anim_bg, render_width=bg_render_width).crop(
+            (ax, ay, ax + AVATAR_SIZE, ay + AVATAR_SIZE)
+        )
         for f in bg_clip.frames
     ]
 

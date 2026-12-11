@@ -150,6 +150,29 @@ def generate_preview_html(
         )
         bm_label = "⚡ Steam长图一键上传"
 
+    bg_cal = (extra_meta or {}).get("bg_calibration") if isinstance(extra_meta, dict) else None
+    header_h = 224
+    if isinstance(bg_cal, dict) and isinstance(bg_cal.get("header_height"), (int, float)) and bg_cal["header_height"] >= 224:
+        header_h = int(round(float(bg_cal["header_height"])))
+    is_myart = spec.key in ("featured", "artwork")
+    cal_warnings = (bg_cal.get("warnings") or []) if isinstance(bg_cal, dict) else []
+    warn_banner_html = ""
+    if cal_warnings:
+        items_li = "".join(f"<li>{html.escape(str(w))}</li>" for w in cal_warnings)
+        warn_banner_html = (
+            '<div class="align-warn">'
+            '<strong>⚠ Steam 背景对齐提醒</strong>'
+            f'<ul>{items_li}</ul>'
+            '</div>'
+        )
+    sub_header_html = ""
+    if spec.key == "workshop":
+        sub_header_html = '<div class="showcase-subheader workshop">我的创意工坊</div>'
+    elif spec.key == "guide":
+        sub_header_html = '<div class="showcase-subheader guides">我的指南</div>'
+    showcase_box_cls = "showcase-box myart" if is_myart else "showcase-box"
+    showcase_hdr_html = "" if is_myart else f'<div class="showcase-header">{html.escape(spec.title_zh)}</div>'
+
     page = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -192,7 +215,13 @@ def generate_preview_html(
     z-index: 0;
     overflow: hidden;
   }}
-  .bg-media video, .bg-media img {{
+  .bg-media video {{
+    display: block;
+    width: 1920px;
+    height: auto;
+    max-width: none;
+  }}
+  .bg-media img {{
     display: block;
     max-width: none;
   }}
@@ -206,7 +235,7 @@ def generate_preview_html(
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.65);
   }}
   .profile-header {{
-    height: 226px;
+    height: {header_h}px;
     padding: 36px 26px 0 26px;
     display: flex;
     align-items: flex-start;
@@ -267,7 +296,7 @@ def generate_preview_html(
   }}
   .profile-body {{
     display: flex;
-    padding: 0 12px;
+    padding: 16px 12px 0 12px;
     gap: 16px;
   }}
   .left-col {{
@@ -285,15 +314,47 @@ def generate_preview_html(
   .showcase-box {{
     background: rgba(0, 0, 0, 0.32);
     border-radius: 3px;
-    padding: 0 11px 11px 11px;
+    padding: 0;
+  }}
+  .showcase-box.myart .showcase-body {{
+    padding: 15px 10px 11px 10px;
+  }}
+  .showcase-box:not(.myart) .showcase-body {{
+    padding: 20px 10px 11px 10px;
   }}
   .showcase-header {{
-    height: 30px;
+    height: 40px;
     line-height: 30px;
-    font-size: 15px;
+    font-size: 16px;
     color: #fff;
-    padding: 0 2px;
+    padding: 5px 10px;
+    background: rgba(0, 0, 0, 0.28);
   }}
+  .showcase-subheader {{
+    margin: 10px;
+    padding: 10px;
+    height: 58px;
+    line-height: 38px;
+    font-size: 18px;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.22);
+    border-radius: 4px;
+  }}
+  .showcase-subheader.guides {{
+    padding: 8px;
+    height: 54px;
+  }}
+  .align-warn {{
+    margin: 0 0 16px 0;
+    padding: 12px 14px;
+    border-radius: 6px;
+    background: rgba(217, 119, 6, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #fde68a;
+    font-size: 13px;
+    line-height: 1.6;
+  }}
+  .align-warn ul {{ margin: 6px 0 0 18px; padding: 0; }}
   .showcase-featured img {{
     display: block;
     border: 1px solid #000;
@@ -437,9 +498,10 @@ def generate_preview_html(
     </div>
     <div class="profile-body">
       <div class="left-col">
-        <div class="showcase-box">
-          <div class="showcase-header">{html.escape(spec.title_zh)}</div>
-          {showcase_html}
+        <div class="{showcase_box_cls}">
+          {showcase_hdr_html}
+          {sub_header_html}
+          <div class="showcase-body">{showcase_html}</div>
         </div>
       </div>
       <div class="right-col">
@@ -456,6 +518,7 @@ def generate_preview_html(
 
   <div class="tools-panel">
     <h2>📦 导出文件检查与 Steam 上传助手</h2>
+    {warn_banner_html}
     <table>
       <thead>
         <tr>

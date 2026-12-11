@@ -1,9 +1,9 @@
-"""Steam profile showcase geometry & upload specifications (verified Oct 2026)."""
+"""Steam profile showcase geometry & upload specifications (verified against live Steam profilev2.css)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 # Strict Steam community artwork / workshop file size limit is 5 MB (5 * 1024 * 1024 bytes).
@@ -12,6 +12,16 @@ STEAM_HARD_LIMIT_BYTES = 5 * 1024 * 1024
 DEFAULT_TARGET_MB = 4.90
 
 STEAM_UPLOAD_URL = "https://steamcommunity.com/sharedfiles/edititem/767/3/"
+
+# Live Valve profilev2.css layout constants (100% zoom, standard desktop layout):
+# - .profile_animated_background > video { width: 1920px; left: 50%; transform: translateX(-50%); }
+# - .profile_header_bg { min-height: 224px; }  (grows taller with multi-line bio / custom header!)
+# - .profile_content.has_profile_background { padding-top: 16px; }
+# - First showcase box starts at y = header_height + 16 = 240px on a standard 224px header.
+STEAM_STANDARD_BG_WIDTH = 1920
+STEAM_DEFAULT_HEADER_HEIGHT = 224
+STEAM_CONTENT_TOP_PADDING = 16
+STEAM_SLOT1_CONTAINER_TOP = STEAM_DEFAULT_HEADER_HEIGHT + STEAM_CONTENT_TOP_PADDING  # 240
 
 
 @dataclass(frozen=True)
@@ -31,7 +41,8 @@ class ShowcaseSpec:
     gap: int
     slices: Tuple[SliceSpec, ...]
     bg_offset_x_from_center: int  # Offset from floor(bg_width / 2), e.g., -465 => x=495 on 1920px bg
-    bg_offset_y: int              # Top y offset from top of profile background
+    bg_offset_y: int              # Default top y offset from top of profile background (Slot #1, 224px header)
+    inner_offset_y: int           # Vertical offset from `.profile_customization` box top to showcase image top
     workshop_height_pad: int      # Extra transparent bottom padding for Workshop GIFs (0 for non-workshop)
     console_js: str
     console_js_alt: str
@@ -50,7 +61,8 @@ SHOWCASE_SPECS: Dict[str, ShowcaseSpec] = {
             SliceSpec("featured_artwork", 0, 630, 630),
         ),
         bg_offset_x_from_center=-465,  # 1920/2 - 465 = 495
-        bg_offset_y=256,
+        bg_offset_y=256,               # 240 (Slot #1 top) + 15 (.myart pad-top) + 1 (border)
+        inner_offset_y=16,
         workshop_height_pad=0,
         console_js="$J('#image_width').val(1000).attr('id',''),$J('#image_height').val(1).attr('id','');",
         console_js_alt=(
@@ -75,7 +87,8 @@ SHOWCASE_SPECS: Dict[str, ShowcaseSpec] = {
             SliceSpec("artwork_side", 515, 100, 100),
         ),
         bg_offset_x_from_center=-465,  # Main starts at 495; side starts at 495+515 = 1010 (960+50)
-        bg_offset_y=256,
+        bg_offset_y=256,               # 240 (Slot #1 top) + 15 (.myart pad-top) + 1 (border)
+        inner_offset_y=16,
         workshop_height_pad=0,
         console_js="$J('#image_width').val(1000).attr('id',''),$J('#image_height').val(1).attr('id','');",
         console_js_alt=(
@@ -99,7 +112,8 @@ SHOWCASE_SPECS: Dict[str, ShowcaseSpec] = {
             SliceSpec("screenshot_side", 515, 100, 100),
         ),
         bg_offset_x_from_center=-465,
-        bg_offset_y=256,
+        bg_offset_y=301,               # 240 + 40 (.profile_customization_header) + 20 (pad-top) + 1 (border)
+        inner_offset_y=61,
         workshop_height_pad=0,
         console_js=(
             "$J('#image_width').val(1000).attr('id',''),"
@@ -129,8 +143,9 @@ SHOWCASE_SPECS: Dict[str, ShowcaseSpec] = {
             SliceSpec("workshop_4", 462, 150, 122),
             SliceSpec("workshop_5", 616, 150, 122),
         ),
-        bg_offset_x_from_center=-465,
-        bg_offset_y=256,
+        bg_offset_x_from_center=-464,  # 1920/2 - 464 = 496 (5*122 + 4*4 = 626px rendered width)
+        bg_offset_y=380,               # 240 + 40 (header) + 78 (.myworkshop_showcase_header) + 20 (pad) + 2
+        inner_offset_y=140,
         workshop_height_pad=100,
         console_js="$J('[name=consumer_app_id]').val(480);$J('[name=file_type]').val(0);$J('[name=visibility]').val(0);",
         console_js_alt="$J('#ConsumerAppID').val(480),$J('[name=file_type]').val(0),$J('[name=visibility]').val(0);",
@@ -153,7 +168,8 @@ SHOWCASE_SPECS: Dict[str, ShowcaseSpec] = {
             SliceSpec("guide_4", 462, 150, 150),
         ),
         bg_offset_x_from_center=-465,
-        bg_offset_y=256,
+        bg_offset_y=376,               # 240 + 40 (header) + 74 (.myworkshop_showcase_header.guides) + 20 (pad) + 2
+        inner_offset_y=136,
         workshop_height_pad=100,
         console_js="$J('[name=consumer_app_id]').val(767);$J('[name=file_type]').val(9);$J('[name=visibility]').val(0);",
         console_js_alt="$J('#ConsumerAppID').val(767),$J('[name=file_type]').val(9),$J('[name=visibility]').val(0);",
@@ -202,6 +218,7 @@ def get_spec(
             ),
             bg_offset_x_from_center=base.bg_offset_x_from_center,
             bg_offset_y=base.bg_offset_y,
+            inner_offset_y=base.inner_offset_y,
             workshop_height_pad=0,
             console_js=base.console_js,
             console_js_alt=base.console_js_alt,
@@ -228,6 +245,7 @@ def get_spec(
                 slices=slices,
                 bg_offset_x_from_center=base.bg_offset_x_from_center,
                 bg_offset_y=base.bg_offset_y,
+                inner_offset_y=base.inner_offset_y,
                 workshop_height_pad=pad,
                 console_js=base.console_js,
                 console_js_alt=base.console_js_alt,
@@ -243,6 +261,7 @@ def get_spec(
                 slices=base.slices,
                 bg_offset_x_from_center=base.bg_offset_x_from_center,
                 bg_offset_y=base.bg_offset_y,
+                inner_offset_y=base.inner_offset_y,
                 workshop_height_pad=pad,
                 console_js=base.console_js,
                 console_js_alt=base.console_js_alt,
@@ -261,6 +280,7 @@ def get_spec(
                 slices=base.slices,
                 bg_offset_x_from_center=base.bg_offset_x_from_center,
                 bg_offset_y=base.bg_offset_y,
+                inner_offset_y=base.inner_offset_y,
                 workshop_height_pad=pad,
                 console_js=base.console_js,
                 console_js_alt=base.console_js_alt,
@@ -270,17 +290,141 @@ def get_spec(
     return base
 
 
-def compute_bg_showcase_box(bg_w: int, bg_h: int, spec: ShowcaseSpec, bg_x: int | None = None, bg_y: int | None = None) -> Tuple[int, int, int, int]:
+def compute_bg_showcase_box(
+    bg_w: int,
+    bg_h: int,
+    spec: ShowcaseSpec,
+    bg_x: int | None = None,
+    bg_y: int | None = None,
+    bg_dx: int = 0,
+    bg_dy: int = 0,
+) -> Tuple[int, int, int, int]:
     """Compute (x, y, w, h) region on a Steam profile background corresponding to the showcase.
 
-    For Workshop showcase (766px upload canvas scaled down to ~626px on profile), the
-    background crop spans the 630px showcase width on the profile, then scales to 766px.
+    For Workshop showcase (766px upload canvas scaled down to 626px on profile: 5*122 + 4*4),
+    the background crop spans the exact 626px rendered width on the profile, then scales uniformly.
     """
     half_w = bg_w // 2
-    x = (half_w + spec.bg_offset_x_from_center) if bg_x is None else bg_x
-    y = spec.bg_offset_y if bg_y is None else bg_y
-    display_w = 630 if spec.key == "workshop" else spec.canvas_width
+    x = ((half_w + spec.bg_offset_x_from_center) if bg_x is None else int(bg_x)) + int(bg_dx)
+    y = (spec.bg_offset_y if bg_y is None else int(bg_y)) + int(bg_dy)
+    display_w = 626 if spec.key == "workshop" else spec.canvas_width
     x = max(0, min(x, max(0, bg_w - display_w)))
     y = max(0, min(y, max(0, bg_h - 1)))
     avail_h = max(1, bg_h - y)
     return x, y, min(display_w, bg_w - x), avail_h
+
+
+def resolve_calibrated_bg_coords(
+    spec: ShowcaseSpec,
+    profile_meta: Optional[Dict[str, Any]],
+    equip_slot: Optional[int] = None,
+    bg_x: Optional[int] = None,
+    bg_y: Optional[int] = None,
+    bg_dx: int = 0,
+    bg_dy: int = 0,
+    bg_height_px: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Resolve live-calibrated `(bg_x, bg_y)` and alignment diagnostics from Steam profile telemetry.
+
+    Automatically compensates for:
+      - Taller `.profile_header_bg` (`> 224px` caused by multi-line bio / real name / custom profile header)
+      - Non-`.myart` showcase headers (`screenshot` +45px, `workshop` +124px, `guide` +120px)
+      - Specific target showcase slot (`equip_slot >= 1` or auto-reused same-type slot)
+      - Valve's `.full_width_background` ("全屏") CSS scaling trap on laptops / 2K / 4K screens
+    """
+    meta = profile_meta or {}
+    warnings: List[str] = []
+    source = "default_spec"
+
+    is_full_width = bool(meta.get("is_full_width_bg"))
+    bg_kind = str(meta.get("bg_kind") or "")
+    header_height = meta.get("header_height")
+    header_h = (
+        int(round(float(header_height)))
+        if isinstance(header_height, (int, float)) and header_height > 0
+        else STEAM_DEFAULT_HEADER_HEIGHT
+    )
+    header_delta = max(0, header_h - STEAM_DEFAULT_HEADER_HEIGHT)
+
+    content_top_raw = meta.get("content_top_rel")
+    content_top_rel = (
+        int(round(float(content_top_raw)))
+        if isinstance(content_top_raw, (int, float)) and content_top_raw >= 180
+        else (STEAM_SLOT1_CONTAINER_TOP + header_delta)
+    )
+
+    slots = meta.get("slots") if isinstance(meta.get("slots"), list) else []
+    target_slot_idx: Optional[int] = None
+    eff_x: Optional[int] = bg_x
+    eff_y: Optional[int] = bg_y
+
+    if eff_y is None and meta:
+        chosen_slot: Optional[Dict[str, Any]] = None
+        if equip_slot is not None and equip_slot >= 1 and equip_slot <= len(slots):
+            chosen_slot = slots[equip_slot - 1]
+            target_slot_idx = int(equip_slot)
+        elif equip_slot is None and slots:
+            # Reuse an existing same-type showcase slot when it still sits inside the background area
+            for idx, sl in enumerate(slots, 1):
+                if isinstance(sl, dict) and sl.get("mode_guess") == spec.key:
+                    sl_top = sl.get("top_rel_y")
+                    if isinstance(sl_top, (int, float)) and (sl_top + spec.inner_offset_y) < (bg_height_px or 1080) - 120:
+                        chosen_slot = sl
+                        target_slot_idx = idx
+                        break
+
+        if isinstance(chosen_slot, dict):
+            # If the existing slot is already the same showcase type and has a measured image top, use it directly
+            img_y = chosen_slot.get("first_img_rel_y")
+            img_x = chosen_slot.get("first_img_rel_x")
+            slot_top = chosen_slot.get("top_rel_y")
+            if chosen_slot.get("mode_guess") == spec.key and isinstance(img_y, (int, float)) and img_y >= 180:
+                eff_y = int(round(float(img_y)))
+                source = f"live_slot_{target_slot_idx}_img"
+                if eff_x is None and isinstance(img_x, (int, float)) and img_x >= 0:
+                    eff_x = int(round(float(img_x)))
+            elif isinstance(slot_top, (int, float)) and slot_top >= 180:
+                eff_y = int(round(float(slot_top))) + spec.inner_offset_y
+                source = f"live_slot_{target_slot_idx}_box"
+        else:
+            # Slot #1 calibration using live measured content_top_rel (captures tall bio / Special Profile headers!)
+            eff_y = content_top_rel + spec.inner_offset_y
+            target_slot_idx = 1
+            source = "live_header_calibrated" if (eff_y != spec.bg_offset_y) else "live_verified_default"
+
+    final_y = (spec.bg_offset_y if eff_y is None else eff_y) + int(bg_dy)
+
+    if is_full_width:
+        if bg_kind == "static_image":
+            warnings.append(
+                "检测到 Steam 静态背景当前为「全屏(Full Screen)」模式：受 Steam 网页 CSS 影响，"
+                "在 125%/150% 缩放笔记本或 2K/4K 屏下静态背景会被拉伸/缩小，导致展柜边框无法与背景对齐。"
+                "请前往 Steam「编辑个人资料 → 个人资料背景」切换为「原始尺寸(Original Size)」即可全分辨率像素级对齐！"
+            )
+        else:
+            warnings.append(
+                "检测到 Steam 动态背景当前为「全屏(Full Screen)」模式：在 1080p 及以下屏幕可正常对齐，"
+                "但在 2K/4K (宽 > 1920px) 显示器下背景视频会被拉伸导致错位；"
+                "建议在 Steam「编辑个人资料 → 个人资料背景」切换为「原始尺寸(Original Size)」以兼容所有显示器。"
+            )
+
+    if bg_height_px and final_y >= bg_height_px - 120:
+        warnings.append(
+            f"目标槽位垂直起点 Y={final_y}px 已接近或超出背景高度({bg_height_px}px)，"
+            "背景底部像素不足以覆盖完整展柜，建议将展柜放在第 1 槽位以获得完整无缝衔接。"
+        )
+
+    return {
+        "bg_x": eff_x,
+        "bg_y": eff_y,
+        "bg_dx": int(bg_dx),
+        "bg_dy": int(bg_dy),
+        "effective_y": final_y,
+        "header_height": header_h,
+        "header_delta": header_delta,
+        "content_top_rel": content_top_rel,
+        "target_slot": target_slot_idx,
+        "is_full_width_bg": is_full_width,
+        "calibration_source": source,
+        "warnings": warnings,
+    }

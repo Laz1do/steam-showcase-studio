@@ -294,6 +294,22 @@ def build_cli_argv_from_payload(payload: dict) -> tuple[list[str], Path]:
             argv += ["--fg-x", str(payload["fg_x"])]
         if _present(payload.get("fg_y")):
             argv += ["--fg-y", str(payload["fg_y"])]
+        if _present(payload.get("bg_x")):
+            argv += ["--bg-x", str(int(round(float(payload["bg_x"]))))]
+        if _present(payload.get("bg_y")):
+            argv += ["--bg-y", str(int(round(float(payload["bg_y"]))))]
+        if _present(payload.get("bg_dx")):
+            bg_dx_val = int(round(float(payload["bg_dx"])))
+            if bg_dx_val != 0:
+                argv += ["--bg-dx", str(bg_dx_val)]
+        if _present(payload.get("bg_dy")):
+            bg_dy_val = int(round(float(payload["bg_dy"])))
+            if bg_dy_val != 0:
+                argv += ["--bg-dy", str(bg_dy_val)]
+        if _present(payload.get("bg_render_width")):
+            rw_val = int(round(float(payload["bg_render_width"])))
+            if rw_val > 0:
+                argv += ["--bg-render-width", str(rw_val)]
         if cutout in ("ai", "ai-static"):
             if payload.get("download_ai_model"):
                 argv.append("--download-ai-model")
@@ -808,12 +824,24 @@ class StudioHandler(BaseHTTPRequestHandler):
                     register_allowed_file(local_p)
                     if local_p.suffix.lower() in VIDEO_EXTS:
                         bg_kind = "animated_video"
+                    bg_w, bg_h = None, None
+                    try:
+                        ms = probe_media_summary(local_p)
+                        bg_w, bg_h = ms.get("width"), ms.get("height")
+                    except Exception:
+                        pass
                     self._send_json({
                         "bg_path": str(local_p),
                         "bg_kind": bg_kind,
                         "is_video": local_p.suffix.lower() in VIDEO_EXTS,
+                        "bg_width": bg_w,
+                        "bg_height": bg_h,
                         "glass_blur": 0.0,
                         "glass_dark": 0.0,
+                        "is_full_width_bg": False,
+                        "header_height": 224,
+                        "content_top_rel": 240,
+                        "slots": [],
                         "title": title,
                     })
                 except Exception as e:
@@ -838,12 +866,24 @@ class StudioHandler(BaseHTTPRequestHandler):
                     return
                 local_p = resolve_input_source(meta["bg_url"], BG_PREVIEW_CACHE_DIR)
                 register_allowed_file(local_p)
+                bg_w, bg_h = None, None
+                try:
+                    ms = probe_media_summary(local_p)
+                    bg_w, bg_h = ms.get("width"), ms.get("height")
+                except Exception:
+                    pass
                 payload = {
                     "bg_path": str(local_p),
                     "bg_kind": meta.get("bg_kind") or "static_image",
                     "is_video": local_p.suffix.lower() in VIDEO_EXTS,
+                    "bg_width": bg_w,
+                    "bg_height": bg_h,
                     "glass_blur": float(meta.get("glass_blur") or 0.0),
                     "glass_dark": float(meta.get("glass_dark") or 0.0),
+                    "is_full_width_bg": bool(meta.get("is_full_width_bg", False)),
+                    "header_height": int(meta.get("header_height") or 224),
+                    "content_top_rel": meta.get("content_top_rel"),
+                    "slots": meta.get("slots") or [],
                     "persona_name": meta.get("persona_name"),
                 }
                 STEAM_BG_PREVIEW_CACHE = payload

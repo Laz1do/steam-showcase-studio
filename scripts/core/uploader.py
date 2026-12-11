@@ -701,8 +701,9 @@ def fetch_current_profile_background(
     profile_dir: Optional[Path] = None,
     proxy: Optional[str] = None,
 ) -> dict:
-    """Detect the active Steam profile background URL (animated .webm/.mp4 or static image)
-    and whether game-theme frosted glass (`backdrop-filter: blur(...)` + dark overlay) is enabled.
+    """Detect the active Steam profile background URL (animated .webm/.mp4 or static image),
+    game-theme frosted glass, and LIVE layout geometry at Steam's 1920x1080 reference viewport
+    (header height, full_width_background mode, and per-slot showcase coordinates).
     """
     sync_playwright = _ensure_playwright()
     prof = resolve_profile_dir(profile_dir)
@@ -712,6 +713,10 @@ def fetch_current_profile_background(
         context = _launch_persistent_edge(p, prof, headless=True, proxy=proxy)
         try:
             page = context.pages[0] if context.pages else context.new_page()
+            try:
+                page.set_viewport_size({"width": 1920, "height": 1080})
+            except Exception:
+                pass
             page.goto(target_url, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(2000)
             if "login" in page.url.lower():
@@ -728,6 +733,64 @@ def fetch_current_profile_background(
 
                     const pageEl = document.querySelector(sel.bg_page);
                     const bgImage = pageEl ? getComputedStyle(pageEl).backgroundImage : '';
+                    const isFullWidthBg = Boolean(pageEl && pageEl.classList.contains('full_width_background'));
+                    const bgSize = pageEl ? getComputedStyle(pageEl).backgroundSize : '';
+
+                    const videoEl = document.querySelector('.profile_animated_background video');
+                    const pageRect = pageEl ? pageEl.getBoundingClientRect() : null;
+                    const videoRect = (videoEl && videoEl.getBoundingClientRect().width > 0)
+                        ? videoEl.getBoundingClientRect()
+                        : null;
+                    const originX = videoRect ? videoRect.left : (pageRect ? pageRect.left : 0);
+                    const originY = videoRect ? videoRect.top : (pageRect ? pageRect.top : 0);
+
+                    const headerEl = document.querySelector('.profile_header_bg');
+                    const headerRect = headerEl ? headerEl.getBoundingClientRect() : null;
+                    const leftCol = document.querySelector('.profile_leftcol');
+                    const leftRect = leftCol ? leftCol.getBoundingClientRect() : null;
+
+                    const area = document.querySelector('.profile_customization_area');
+                    const slotEls = area
+                        ? Array.from(area.querySelectorAll(':scope > .profile_customization'))
+                        : Array.from(document.querySelectorAll('.profile_leftcol .profile_customization'))
+                            .filter(el => !el.querySelector('.recent_games'));
+
+                    const slots = slotEls.map((c, idx) => {
+                        const cr = c.getBoundingClientRect();
+                        const hdr = c.querySelector('.profile_customization_header');
+                        let modeGuess = 'other';
+                        if (c.classList.contains('myart')) {
+                            modeGuess = c.querySelector('.screenshot_showcase_primary.single') ? 'featured' : 'artwork';
+                        } else if (c.querySelector('.screenshot_showcase')) {
+                            modeGuess = 'screenshot';
+                        } else if (c.querySelector('.workshop_showcase_multiitem, .workshop_showcase_item_image')) {
+                            modeGuess = 'workshop';
+                        } else if (c.querySelector('.myguide_showcase_item, .myworkshop_showcase_header.guides')) {
+                            modeGuess = 'guide';
+                        }
+                        const imgEl = c.querySelector(
+                            '.screenshot_showcase_screenshot img, .workshop_showcase_item_image, .guide_showcase_image'
+                        );
+                        let imgRelX = null;
+                        let imgRelY = null;
+                        if (imgEl) {
+                            const ir = imgEl.getBoundingClientRect();
+                            if (ir.width > 40 && ir.height > 10) {
+                                imgRelX = Math.round(ir.left - originX);
+                                imgRelY = Math.round(ir.top - originY);
+                            }
+                        }
+                        return {
+                            slot: idx + 1,
+                            mode_guess: modeGuess,
+                            header_text: hdr ? hdr.innerText.trim() : '',
+                            top_rel_y: Math.round(cr.top - originY),
+                            left_rel_x: Math.round(cr.left - originX),
+                            height: Math.round(cr.height),
+                            first_img_rel_x: imgRelX,
+                            first_img_rel_y: imgRelY,
+                        };
+                    });
 
                     const box = document.querySelector(sel.bg_showcase_box);
                     const boxStyle = box ? {
@@ -742,6 +805,13 @@ def fetch_current_profile_background(
                         sources,
                         vids,
                         bgImage,
+                        bgSize,
+                        isFullWidthBg,
+                        headerHeight: headerRect ? Math.round(headerRect.height) : 224,
+                        contentTopRel: leftRect ? Math.round(leftRect.top - originY) : null,
+                        bgRenderedWidth: videoRect ? Math.round(videoRect.width) : (pageRect ? Math.round(pageRect.width) : 1920),
+                        bgRenderedHeight: videoRect ? Math.round(videoRect.height) : null,
+                        slots,
                         boxStyle,
                     };
                 }""",
@@ -790,6 +860,13 @@ def fetch_current_profile_background(
         "bg_kind": bg_kind,
         "glass_blur": glass_blur,
         "glass_dark": glass_dark,
+        "is_full_width_bg": bool(raw.get("isFullWidthBg", False)),
+        "bg_css_size": raw.get("bgSize") or "",
+        "header_height": int(raw.get("headerHeight") or 224),
+        "content_top_rel": raw.get("contentTopRel"),
+        "bg_rendered_width": raw.get("bgRenderedWidth"),
+        "bg_rendered_height": raw.get("bgRenderedHeight"),
+        "slots": raw.get("slots") or [],
         "all_sources": raw.get("sources", []),
     }
 

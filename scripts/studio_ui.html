@@ -939,7 +939,31 @@
     object-fit: cover;
     object-position: center 24%;
     display: block;
-    transform: scale(1.06);
+    max-width: none;
+  }
+  .bg-align-banner {
+    display: none;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: 9px;
+    font-size: 12px;
+    line-height: 1.55;
+    background: #F3F6FA;
+    border: 1px solid var(--border);
+    color: var(--text-2);
+  }
+  .bg-align-banner.show { display: flex; }
+  .bg-align-banner.warn {
+    background: #FFFBEB;
+    border-color: #FDE68A;
+    color: #92400E;
+  }
+  .bg-align-banner a {
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: underline;
+    white-space: nowrap;
   }
   .slice-bg-tint {
     position: absolute;
@@ -1572,6 +1596,12 @@
                 <label class="field-wrap"><span data-i18n="lbl_fg_y">垂直位置 (0~1)</span><input type="number" id="opt-fg-y" step="0.05" min="0" max="1" value="0.5"></label>
               </div>
 
+              <div class="field-row">
+                <label class="field-wrap"><span data-i18n="lbl_bg_dx">背景对齐微调 X (px)</span><input type="number" id="opt-bg-dx" step="1" min="-400" max="400" value="0"></label>
+                <label class="field-wrap"><span data-i18n="lbl_bg_dy">背景对齐微调 Y (px)</span><input type="number" id="opt-bg-dy" step="1" min="-400" max="400" value="0"></label>
+              </div>
+              <div class="bg-align-banner" id="bg-align-banner"></div>
+
               <div id="ai-refine-row" style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;padding-top:2px;">
                 <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--text);">
                   <span style="color:var(--text-2);" data-i18n="lbl_cutout_clean">发丝/残底净化</span>
@@ -1765,6 +1795,11 @@ const I18N = {
     lbl_bg_src: '融合背景来源', bg_auto: '同步我当前 Steam 主页', bg_custom: '自定义文件 / 直链',
     lbl_bg_custom: '背景路径、点数商店链接或社区市场链接', ph_bg_custom: '粘贴本地文件、Steam 点数商店/市场链接或 CDN 直链',
     lbl_fg_scale: '前景缩放', lbl_fg_x: '水平位置 (0~1)', lbl_fg_y: '垂直位置 (0~1)',
+    lbl_bg_dx: '背景对齐微调 X (px)', lbl_bg_dy: '背景对齐微调 Y (px)',
+    bg_warn_full_static: '检测到你的 Steam 静态背景为「全屏」模式，在 125%/150% 缩放屏或 2K 屏下会与展柜边框错位，建议改为「原始尺寸」：',
+    bg_warn_full_anim: '检测到你的 Steam 动态背景为「全屏」模式，2K/4K 屏下背景会被拉伸错位，建议改为「原始尺寸」：',
+    bg_open_steam_setting: '前往 Steam 背景设置',
+    bg_calib_header: '已自动校准主页头部高度（+{delta}px），制作时将精准对齐边框',
     sw_auto_glass: '自动匹配游戏主题磨砂玻璃', sw_light_wrap: '边缘环境光融合（消除贴纸感）', sw_parallax_3d: '破框 3D 视差（景深悬浮动效）',
     sw_with_avatar: '同步裁出 164×164 联动头像', sw_ai_static: '首帧抠图复用（视频提速）',
     lbl_cutout_clean: '发丝/残底净化', clean_std: '标准净化（默认）', clean_strong: '强化去残底（发丝/手臂）', clean_max: '强力收边（复杂动图）', clean_off: '关闭净化',
@@ -1822,6 +1857,11 @@ const I18N = {
     lbl_bg_src: 'Background Source', bg_auto: 'Sync My Steam Profile', bg_custom: 'Custom File / URL',
     lbl_bg_custom: 'Local File, Points Shop / Market URL, or CDN URL', ph_bg_custom: 'Paste local file, Steam Points Shop / Market link, or CDN URL',
     lbl_fg_scale: 'FG Scale', lbl_fg_x: 'Horizontal (0~1)', lbl_fg_y: 'Vertical (0~1)',
+    lbl_bg_dx: 'BG Align X (px)', lbl_bg_dy: 'BG Align Y (px)',
+    bg_warn_full_static: 'Your Steam static background uses "Full Screen" mode, which scales with DPI/monitor width and breaks border alignment. Switch to "Original Size": ',
+    bg_warn_full_anim: 'Your Steam animated background uses "Full Screen" mode, which stretches on 2K/4K screens (>1920px). Switch to "Original Size" for universal alignment: ',
+    bg_open_steam_setting: 'Open Steam BG Settings',
+    bg_calib_header: 'Auto-calibrated taller Steam profile header (+{delta}px) for pixel-accurate alignment',
     sw_auto_glass: 'Match Game-Theme Frosted Glass', sw_light_wrap: 'Ambient Edge Light Wrap', sw_parallax_3d: '3D Depth Parallax (Floating Breakout)',
     sw_with_avatar: 'Export Aligned 164×164 Avatar', sw_ai_static: 'Reuse Frame-1 AI Mask (Fast Video)',
     lbl_cutout_clean: 'Edge & Hair Cleanup', clean_std: 'Standard (Default)', clean_strong: 'Strong (Hair & Arms)', clean_max: 'Aggressive Choke', clean_off: 'Off',
@@ -1879,6 +1919,11 @@ const I18N = {
     lbl_bg_src: '背景ソース', bg_auto: '現在の Steam プロフィール背景', bg_custom: 'ファイル / URL 指定',
     lbl_bg_custom: 'ローカル背景・ポイントショップ / マーケットURL', ph_bg_custom: 'ローカル背景・Steamポイントショップ/マーケットURL',
     lbl_fg_scale: '前景倍率', lbl_fg_x: '水平位置 (0~1)', lbl_fg_y: '垂直位置 (0~1)',
+    lbl_bg_dx: '背景位置微調整 X (px)', lbl_bg_dy: '背景位置微調整 Y (px)',
+    bg_warn_full_static: 'Steam 静止背景が「フルスクリーン」設定のため、拡大表示や2K画面で枠ずれが発生します。「オリジナルサイズ」に変更してください：',
+    bg_warn_full_anim: 'Steam 動画背景が「フルスクリーン」設定のため、2K/4K画面で引き伸ばされます。「オリジナルサイズ」推奨：',
+    bg_open_steam_setting: 'Steam 背景設定を開く',
+    bg_calib_header: 'プロフィールヘッダー高さ（+{delta}px）を自動補正しました',
     sw_auto_glass: 'ゲームテーマすりガラス自動一致', sw_light_wrap: 'エッジ環境光ブレンド', sw_parallax_3d: '3D 視差フローティング演出',
     sw_with_avatar: '連動 164×164 アバターも出力', sw_ai_static: '先頭フレームマスク再利用（高速）',
     lbl_cutout_clean: '髪・背景残り除去', clean_std: '標準（推奨）', clean_strong: '強化（髪・腕の隙間）', clean_max: '強力エッジ収縮', clean_off: 'オフ',
@@ -1936,6 +1981,11 @@ const I18N = {
     lbl_bg_src: 'Источник фона', bg_auto: 'Мой текущий профиль Steam', bg_custom: 'Файл / ссылка',
     lbl_bg_custom: 'Путь к фону, Магазин очков или Торговая площадка', ph_bg_custom: 'Файл, ссылка Магазина очков / Маркета или CDN',
     lbl_fg_scale: 'Масштаб', lbl_fg_x: 'По горизонтали', lbl_fg_y: 'По вертикали',
+    lbl_bg_dx: 'Сдвиг фона X (px)', lbl_bg_dy: 'Сдвиг фона Y (px)',
+    bg_warn_full_static: 'Статичный фон Steam в режиме «Полный экран» смещается при масштабе DPI / 2K. Переключите на «Исходный размер»: ',
+    bg_warn_full_anim: 'Анимированный фон Steam в режиме «Полный экран» растягивается на экранах 2K/4K. Рекомендуется «Исходный размер»: ',
+    bg_open_steam_setting: 'Настройки фона Steam',
+    bg_calib_header: 'Авто-калибровка высокой шапки профиля (+{delta}px) для точного стыка',
     sw_auto_glass: 'Авто-эффект матового стекла темы', sw_light_wrap: 'Ореол света фона по краям', sw_parallax_3d: '3D-параллакс глубины (парящий эффект)',
     sw_with_avatar: 'Сохранить аватар 164×164', sw_ai_static: 'Маска 1-го кадра (быстрое видео)',
     lbl_cutout_clean: 'Очистка краёв/волос', clean_std: 'Стандарт (по умолч.)', clean_strong: 'Усиленная (волосы/руки)', clean_max: 'Жёсткое сужение края', clean_off: 'Выкл.',
@@ -1973,11 +2023,11 @@ function detectDefaultLang() {
 }
 
 const MODES = {
-  artwork:    { width: 615 },
-  featured:   { width: 630 },
-  workshop:   { width: 766 },
-  screenshot: { width: 615 },
-  guide:      { width: 612 },
+  artwork:    { width: 615, displayW: 615, bgOffX: -465, innerY: 16,  bgOffY: 256 },
+  featured:   { width: 630, displayW: 630, bgOffX: -465, innerY: 16,  bgOffY: 256 },
+  workshop:   { width: 766, displayW: 626, bgOffX: -464, innerY: 140, bgOffY: 380 },
+  screenshot: { width: 615, displayW: 615, bgOffX: -465, innerY: 61,  bgOffY: 301 },
+  guide:      { width: 612, displayW: 612, bgOffX: -465, innerY: 136, bgOffY: 376 },
 };
 const HASH_HUES = [14, 28, 42, 95, 148, 178, 206, 232, 276, 342];
 
@@ -2066,6 +2116,7 @@ function applyLanguage() {
   }
   updatePrimaryCta();
   renderSteamAccount();
+  renderBgAlignBanner();
   updateSlicePreview();
 }
 
@@ -2324,6 +2375,39 @@ async function fetchSteamSlots() {
   }
 }
 
+function renderBgAlignBanner() {
+  const banner = document.getElementById('bg-align-banner');
+  if (!banner) return;
+  const bg = state.steamBgPreview;
+  if (state.cutout === 'none' || !bg) {
+    banner.className = 'bg-align-banner';
+    banner.textContent = '';
+    return;
+  }
+  banner.textContent = '';
+  if (bg.is_full_width_bg) {
+    banner.className = 'bg-align-banner show warn';
+    const wrap = document.createElement('span');
+    const msg = bg.is_video ? t('bg_warn_full_anim') : t('bg_warn_full_static');
+    wrap.appendChild(document.createTextNode('⚠ ' + msg));
+    const link = document.createElement('a');
+    link.href = 'https://steamcommunity.com/my/edit/background';
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    link.textContent = t('bg_open_steam_setting');
+    wrap.appendChild(link);
+    banner.appendChild(wrap);
+    return;
+  }
+  const hdrDelta = Math.max(0, (bg.header_height || 224) - 224);
+  if (hdrDelta > 0) {
+    banner.className = 'bg-align-banner show';
+    banner.textContent = '✓ ' + t('bg_calib_header').replace('{delta}', String(hdrDelta));
+    return;
+  }
+  banner.className = 'bg-align-banner';
+}
+
 function renderSteamBgBackdrop() {
   const layer = document.getElementById('slice-bg-layer');
   const btn = document.getElementById('btn-load-steam-bg');
@@ -2331,6 +2415,7 @@ function renderSteamBgBackdrop() {
   if (btn) {
     btn.style.display = isCutout ? 'inline-flex' : 'none';
   }
+  renderBgAlignBanner();
   if (!layer) return;
   if (!isCutout || !state.steamBgPreview) {
     layer.classList.remove('active');
@@ -2358,7 +2443,39 @@ function renderSteamBgBackdrop() {
   }
   const mediaEl = layer.querySelector('img, video');
   const tintEl = layer.querySelector('.slice-bg-tint');
-  if (mediaEl) mediaEl.style.filter = blurPx > 0 ? `blur(${(blurPx * 0.5).toFixed(1)}px)` : '';
+  if (mediaEl) {
+    mediaEl.style.filter = blurPx > 0 ? `blur(${(blurPx * 0.5).toFixed(1)}px)` : '';
+    const geom = getSliceGeometry();
+    const mSpec = MODES[state.mode] || MODES.artwork;
+    const rawW = Number(bg.bg_width) || 0;
+    const rawH = Number(bg.bg_height) || 0;
+    if (geom && rawW > 0 && rawH > 0) {
+      const renderW = bg.is_video ? 1920 : rawW;
+      const renderH = bg.is_video ? Math.round(rawH * (1920 / rawW)) : rawH;
+      const dx = parseInt(document.getElementById('opt-bg-dx')?.value || '0', 10) || 0;
+      const dy = parseInt(document.getElementById('opt-bg-dy')?.value || '0', 10) || 0;
+      const contentTop = (typeof bg.content_top_rel === 'number' && bg.content_top_rel >= 180)
+        ? bg.content_top_rel
+        : (240 + Math.max(0, (bg.header_height || 224) - 224));
+      const dispSteamW = mSpec.displayW || mSpec.width;
+      const cropX = Math.max(0, Math.min(Math.floor(renderW / 2) + mSpec.bgOffX + dx, Math.max(0, renderW - dispSteamW)));
+      const cropY = Math.max(0, Math.min(contentTop + mSpec.innerY + dy, Math.max(0, renderH - 1)));
+      const scale = geom.dispW / dispSteamW;
+      mediaEl.style.position = 'absolute';
+      mediaEl.style.objectFit = 'fill';
+      mediaEl.style.width = `${(renderW * scale).toFixed(1)}px`;
+      mediaEl.style.height = `${(renderH * scale).toFixed(1)}px`;
+      mediaEl.style.left = `${(-cropX * scale).toFixed(1)}px`;
+      mediaEl.style.top = `${(-cropY * scale).toFixed(1)}px`;
+    } else {
+      mediaEl.style.position = '';
+      mediaEl.style.objectFit = 'cover';
+      mediaEl.style.width = '100%';
+      mediaEl.style.height = '100%';
+      mediaEl.style.left = '';
+      mediaEl.style.top = '';
+    }
+  }
   if (tintEl) tintEl.style.background = darkAlpha > 0 ? `rgba(12, 16, 22, ${darkAlpha.toFixed(2)})` : 'transparent';
   layer.classList.add('active');
 }
@@ -2800,6 +2917,11 @@ bindSeg('crop-seg', val => {
 ['opt-fg-scale', 'opt-fg-x', 'opt-fg-y'].forEach(id => {
   document.getElementById(id).addEventListener('input', () => {
     if (state.cutout !== 'none') applySliceFocus();
+  });
+});
+['opt-bg-dx', 'opt-bg-dy'].forEach(id => {
+  document.getElementById(id).addEventListener('input', () => {
+    if (state.cutout !== 'none') renderSteamBgBackdrop();
   });
 });
 
@@ -3247,6 +3369,8 @@ async function startBuild() {
     fg_scale: document.getElementById('opt-fg-scale').value,
     fg_x: document.getElementById('opt-fg-x').value,
     fg_y: document.getElementById('opt-fg-y').value,
+    bg_dx: document.getElementById('opt-bg-dx').value,
+    bg_dy: document.getElementById('opt-bg-dy').value,
     deploy: state.deploy,
     equip_slot: document.getElementById('opt-equip-slot').value || null,
   };
