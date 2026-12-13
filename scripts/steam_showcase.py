@@ -1084,12 +1084,15 @@ def cmd_patch(args: argparse.Namespace) -> int:
 
 
 def cmd_info(args: argparse.Namespace) -> int:
-    from core.ai_cutout import find_existing_model
+    from core.ai_cutout import find_existing_model, is_onnxruntime_available
 
+    ai_rt = is_onnxruntime_available()
     model_p = find_existing_model()
     sr_model_p = find_existing_sr_model()
     env_info: Dict[str, Any] = {
         "version": __version__,
+        "edition": "full" if ai_rt else "lite",
+        "ai_runtime": ai_rt,
         "python": sys.version.split()[0],
         "ffmpeg": None,
         "gifsicle": find_gifsicle(),
@@ -1145,6 +1148,8 @@ def _classify_error(exc: BaseException) -> Tuple[str, str]:
     msg = str(exc)
     if "[NEED_USER_CONFIRM]" in msg:
         return "NEED_USER_CONFIRM", msg
+    if "[AI_RUNTIME_UNAVAILABLE]" in msg:
+        return "AI_RUNTIME_UNAVAILABLE", msg
     if "[MODEL_NOT_DOWNLOADED]" in msg or "[SR_MODEL_NOT_DOWNLOADED]" in msg:
         return "MODEL_NOT_DOWNLOADED", msg
     if isinstance(exc, FileNotFoundError):

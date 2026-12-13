@@ -17,6 +17,7 @@ Download policy:
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -54,6 +55,14 @@ SKILL_MODEL_PATH = _APP_ROOT / "models" / "isnet-anime.onnx"
 DEFAULT_MODEL_PATH = SKILL_MODEL_PATH if SKILL_MODEL_PATH.exists() else SHARED_MODEL_PATH
 
 _SESSION_CACHE = {}
+
+
+def is_onnxruntime_available() -> bool:
+    """Return True if `onnxruntime` is installed/bundled in the current runtime (False in Lite builds)."""
+    try:
+        return importlib.util.find_spec("onnxruntime") is not None
+    except Exception:
+        return False
 
 
 def find_existing_model(model_path: Optional[Path] = None) -> Optional[Path]:
@@ -188,6 +197,11 @@ def _get_session(
     allow_download: Optional[bool] = None,
     mirror: str = "auto",
 ):
+    if not is_onnxruntime_available():
+        raise RuntimeError(
+            "[AI_RUNTIME_UNAVAILABLE] 当前版本不含 AI 模型推理引擎（Lite 轻量版或未安装 onnxruntime），无法使用 AI 动漫抠图。"
+            "可改用「暗底去黑 / 透明图融合」，或前往 GitHub Releases 下载完整版 SteamShowcaseStudio-win64.exe（源码用户请运行: python -m pip install onnxruntime）。"
+        )
     path = ensure_model(model_path=model_path, allow_download=allow_download, mirror=mirror)
     key = str(path.resolve())
     if key in _SESSION_CACHE:
@@ -196,7 +210,7 @@ def _get_session(
         import onnxruntime as ort  # type: ignore
     except ImportError as exc:
         raise RuntimeError(
-            "未安装 onnxruntime，无法启用 AI 抠图。请运行: python -m pip install onnxruntime"
+            "[AI_RUNTIME_UNAVAILABLE] 未安装 onnxruntime，无法启用 AI 抠图。请运行: python -m pip install onnxruntime"
         ) from exc
 
     opts = ort.SessionOptions()

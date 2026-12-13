@@ -55,6 +55,8 @@ const labels = {
   shop_empty:['未找到匹配的背景，换个游戏名或英文关键词试试','No matching backgrounds found. Try another game or keyword.','一致する背景が見つかりません。別キーワードをお試しください。','Ничего не найдено. Попробуйте другой запрос.'],
   shop_pts:['点数','pts','pt','очк.'],
   shop_trying:['正在试穿','Trying on','試着中','Примерка'],
+  lite_no_ai:['当前为无 AI 轻量版（Lite），不含 AI 抠图/超分引擎；可用暗底去黑或 2× 快速锐化，或前往 GitHub 下载完整版','Lite build does not include the AI runtime. Use Auto-Dark / 2× Fast Sharpen, or download the Full build on GitHub.','軽量版（Lite）は AI エンジン非搭載です。暗底除去や 2× 高速シャープを使うか、GitHub の完全版をご利用ください。','Облегчённая сборка (Lite) без ИИ-движка. Используйте Auto-Dark / 2× быстрый апскейл или скачайте полную версию с GitHub.'],
+  lite_badge:['Lite 无 AI 版','Lite (No AI)','Lite 軽量版','Lite (без ИИ)'],
   trim:['入点 / 出点','In / out','開始・終了','Начало / конец'],
   draftPreview:['预览成品','Render preview','プレビュー','Просмотр'],
   autoPreview:['自动更新','Auto update','自動更新','Авто'],
@@ -432,11 +434,34 @@ async function searchPointsShop() {
     if (status) status.textContent = e.message;
   }
 }
+function applyEditionUI() {
+  if (state.aiRuntime !== false) return;
+  const aiCutBtn = document.querySelector('#cutout-seg .seg-btn[data-val="ai"]');
+  if (aiCutBtn) {
+    aiCutBtn.title = t('lite_no_ai');
+    aiCutBtn.style.opacity = '0.55';
+    aiCutBtn.addEventListener('click', e => {
+      if (state.aiRuntime === false) {
+        e.stopImmediatePropagation();
+        showToast(t('lite_no_ai'));
+        const darkBtn = document.querySelector('#cutout-seg .seg-btn[data-val="auto-dark"]');
+        if (darkBtn) darkBtn.click();
+      }
+    }, true);
+  }
+  const srOpt = document.querySelector('#opt-upscale option[value="ai"]');
+  if (srOpt) {
+    srOpt.disabled = true;
+    srOpt.textContent = `${srOpt.textContent} · ${t('lite_badge')}`;
+  }
+}
+
 async function applyPointsShopTryOn(item) {
   closeModal('shop-scrim');
   if (state.cutout === 'none') {
-    const aiBtn = document.querySelector('#cutout-seg .seg-btn[data-val="ai"]');
-    if (aiBtn) aiBtn.click();
+    const targetCut = state.aiRuntime === false ? 'auto-dark' : 'ai';
+    const cutBtn = document.querySelector(`#cutout-seg .seg-btn[data-val="${targetCut}"]`);
+    if (cutBtn) cutBtn.click();
   }
   const customBtn = document.querySelector('#bg-seg .seg-btn[data-val="custom"]');
   if (customBtn) customBtn.click();

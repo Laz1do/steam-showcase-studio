@@ -4,6 +4,12 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.8] - 2026-12-13
+
+### Added
+- **Windows Lite Standalone Build (`SteamShowcaseStudio-win64-lite.exe`)**: Added `--variant full|lite|both` to `scripts/build_windows_exe.py` and updated GitHub Releases to publish both the Full edition (`SteamShowcaseStudio-win64.exe`, with ONNX Runtime for AI Cutout & 2× AI Super-Res) and the smaller, faster-launching **Lite edition** (`SteamShowcaseStudio-win64-lite.exe`, excludes `onnxruntime` while keeping all 5 showcases, Vinyl 4 finishes + auto-equip, QR login, auto-upload/equip, Points Shop Fitting Room, Auto-Dark cutout, offline 2× fast sharpen, interpolation, color grading, and GIF dither).
+- **Graceful Lite Runtime Detection**: Added `is_onnxruntime_available()` check before any model download (`[AI_RUNTIME_UNAVAILABLE]`), exposed `"edition": "full"|"lite"` & `"ai_runtime"` in `info --json` and `/api/init`, and added 4-language workbench UI guards when running the Lite edition.
+
 ## [1.0.7] - 2026-12-13
 
 ### Added

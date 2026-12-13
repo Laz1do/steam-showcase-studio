@@ -32,15 +32,16 @@ jobs:
       - name: Run unit tests before packaging
         run: python -B -m pytest tests -v
 
-      - name: Build single-file Windows executable
-        run: python -B scripts/build_windows_exe.py
+      - name: Build Full & Lite single-file Windows executables
+        run: python -B scripts/build_windows_exe.py --variant both
 
-      - name: Upload build artifact (for manual / pre-release download)
+      - name: Upload build artifacts (for manual / pre-release download)
         uses: actions/upload-artifact@v4
         with:
           name: SteamShowcaseStudio-win64
           path: |
             dist/SteamShowcaseStudio-win64.exe
+            dist/SteamShowcaseStudio-win64-lite.exe
             dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -48,6 +49,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          body: |
+            ### Windows 单文件版本下载选择 / Windows Standalone Downloads
+
+            | 版本 | 文件名 | 适用人群与特性差异 |
+            | :--- | :--- | :--- |
+            | **完整版 (Full)** | `SteamShowcaseStudio-win64.exe` | 内置 ONNX Runtime AI 推理引擎，支持全部功能（含 **AI 动漫抠图** 与 **2× AI 动漫超分**，模型文件首次使用时按需下载）。 |
+            | **无 AI 轻量版 (Lite)** | `SteamShowcaseStudio-win64-lite.exe` | **不含 AI 推理引擎，体积更小、启动更快**；完整保留 5 大展柜、黑胶唱片（4 质感 + 一键装柜）、扫码登录自动上传装柜、点数商店试衣间、暗底去黑/透明图融合、离线 2× 快速锐化、补帧与调色。 |
           files: |
             dist/SteamShowcaseStudio-win64.exe
+            dist/SteamShowcaseStudio-win64-lite.exe
             dist/SHA256SUMS.txt

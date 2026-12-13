@@ -2,10 +2,10 @@
 
 <p align="center">
   <strong>简体中文</strong> · <a href="./README_EN.md">English</a><br>
-  <code>v1.0.7</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.8</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
-> **`v1.0.7` 现已发布**（含 Windows 单文件 `.exe`）· [查看本次新功能](#local-updates) · [完整更新记录](./CHANGELOG.md#107---2026-12-13)
+> **`v1.0.8` 现已发布**（GitHub Releases 同时提供 **完整版** 与 **无 AI 轻量版 Lite**）· [下载版本对比](#方式-awindows-免安装单文件版--scoop推荐普通用户) · [完整更新记录](./CHANGELOG.md#108---2026-12-13)
 
 > 一站式 **Steam 个人资料动态 / 静态展柜定制工具**（支持 4 国语言极简本地网页工作台、Windows 免安装单文件 `.exe`、`pipx` / Scoop 一键安装，以及零 F12 自动上传装柜）。
 
@@ -110,9 +110,14 @@ python -B scripts/steam_showcase.py points-shop -q "Cyberpunk 2077" --type anima
 ## 快速开始
 
 ### 方式 A：Windows 免安装单文件版 / Scoop（推荐普通用户）
-前往 [**Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) 下载 **`SteamShowcaseStudio-win64.exe`**（已内置 Python 与 FFmpeg，单文件深度瘦身且同进程调度无二次解压），或使用 [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json) 通过 Scoop 安装，双击运行后自动在浏览器打开 `http://127.0.0.1:18765/` 即可使用。
+前往 [**Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) 按需下载对应单文件 `.exe`（均内置 Python 与 FFmpeg，双击运行自动打开 `http://127.0.0.1:18765/`），或使用 [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json) 通过 Scoop 安装：
 
-> 推送 `v*` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）时，GitHub Actions 会自动跑完 `ruff` + 全部单元与 Playwright UI 测试，打包单文件 `.exe` 与 `SHA256SUMS.txt` 并发布到 Releases。
+| 版本 | 文件名 | 差异与适用场景 |
+| :--- | :--- | :--- |
+| **完整版 (Full)** | `SteamShowcaseStudio-win64.exe` | 内置 ONNX Runtime 推理引擎，支持全部功能（含 **AI 动漫抠图** 与 **2× AI 动漫超分**，模型文件首次使用时按需下载） |
+| **无 AI 轻量版 (Lite)** | `SteamShowcaseStudio-win64-lite.exe` | **不含 AI 推理引擎，体积更小、冷启动更快**；完整保留 5 大展柜、黑胶唱片（4 质感 + 一键装柜）、扫码登录自动上传装柜、点数商店试衣间、暗底去黑/透明图融合、离线 2× 快速锐化、补帧与调色 |
+
+> 推送 `v*` 标签（如 `git tag v1.0.8 && git push origin v1.0.8`）时，GitHub Actions 会自动跑完 `ruff` + 全部单元与 Playwright UI 测试，同时打包完整版与 Lite 轻量版单文件 `.exe` 及 `SHA256SUMS.txt` 发布到 Releases。
 
 ### 方式 B：源码启动或 `pipx` 安装（Python 3.10+）
 ```bash

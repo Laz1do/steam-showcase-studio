@@ -2273,6 +2273,7 @@ const state = {
   cropHeight: '',
   focusX: 0.5,
   focusY: 0.5,
+  aiRuntime: true,
   aiModelReady: false,
   srModelReady: false,
   jobId: null,
@@ -3606,6 +3607,10 @@ async function startBuild() {
   if (!state.filePath) { triggerPick(); return; }
 
   let allowModelDl = false;
+  if (state.mode !== 'vinyl' && !state.aiRuntime && (state.cutout === 'ai' || (document.getElementById('opt-upscale') || {}).value === 'ai')) {
+    showToast(t('lite_no_ai'));
+    return;
+  }
   if (state.mode !== 'vinyl' && state.cutout === 'ai' && !state.aiModelReady) {
     allowModelDl = await askDownloadConfirm('cutout');
     if (!allowModelDl) { showToast('已取消下载，可改选暗底去黑或不抠图'); return; }
@@ -3782,8 +3787,10 @@ async function init() {
   selectMode('artwork');
   const resp = await fetch('/api/init');
   const data = await resp.json();
+  state.aiRuntime = data.ai_runtime !== false;
   state.aiModelReady = Boolean(data.ai_model);
   state.srModelReady = Boolean(data.sr_model);
+  if (typeof applyEditionUI === 'function') applyEditionUI();
   state.steam = data.steam || { logged_in: Boolean(data.edge_profile), verified: false };
   state.steamBusy = Boolean(data.steam_auth && data.steam_auth.busy);
   renderCustomEffects(data.custom_effects || []);

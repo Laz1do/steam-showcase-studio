@@ -2,10 +2,10 @@
 
 <p align="center">
   <a href="./README.md">简体中文</a> · <strong>English</strong><br>
-  <code>v1.0.7</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.8</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
-> **`v1.0.7` Released** (including standalone Windows `.exe`) · [What’s new](#local-updates) · [Changelog](./CHANGELOG.md#107---2026-12-13)
+> **`v1.0.8` Released** (includes both **Full** & smaller **Lite / No-AI** Windows `.exe` downloads) · [Download Options](#option-a-windows-standalone-executable--scoop-no-python-needed) · [Changelog](./CHANGELOG.md#108---2026-12-13)
 
 > All-in-one **Steam Profile Showcase Builder & 4-Language Local Web Workbench** (`ZH / EN / JA / RU`) — featuring slim single-file Windows `.exe` releases, `pipx` / Scoop installs, and zero-F12 auto-upload & auto-equip.
 
@@ -110,7 +110,12 @@ Replace `out_artwork` with the original output directory. Both recovery commands
 ## Quick Start
 
 ### Option A: Windows Standalone Executable / Scoop (No Python Needed)
-Download **`SteamShowcaseStudio-win64.exe`** from [**GitHub Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) (bundles Python & FFmpeg, slimmed excludes, zero double-unpack on build), or install via Scoop using [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json). Double-click to launch and automatically open `http://127.0.0.1:18765/` in your browser.
+Download your preferred single-file `.exe` from [**GitHub Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) (bundles Python & FFmpeg; double-click to open `http://127.0.0.1:18765/`), or install via Scoop using [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json):
+
+| Edition | File | Notes |
+| :--- | :--- | :--- |
+| **Full** | `SteamShowcaseStudio-win64.exe` | Bundles ONNX Runtime for **AI Anime Cutout** and **2× AI Super-Resolution** (models download on demand). |
+| **Lite (No AI)** | `SteamShowcaseStudio-win64-lite.exe` | **Excludes ONNX Runtime for a smaller download & faster startup**; keeps all 5 showcases, Vinyl (4 finishes + auto-equip), QR sign-in, auto-upload/equip, Points Shop Try-On, Auto-Dark/Alpha fusion, offline 2× Fast Sharpen, interpolation, color grading, and GIF dither. |
 
 ### Option B: Run from Source or `pip` / `pipx` (Python 3.10+)
 ```bash

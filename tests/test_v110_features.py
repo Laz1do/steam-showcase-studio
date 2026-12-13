@@ -284,6 +284,36 @@ class TestV110Features(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_lite_edition_packaging_and_runtime_guards(self):
+        import build_windows_exe
+        from core import ai_cutout
+
+        full_cmd, full_name = build_windows_exe.build_pyinstaller_cmd("full", self.tmp / "app.ico")
+        lite_cmd, lite_name = build_windows_exe.build_pyinstaller_cmd("lite", self.tmp / "app.ico")
+        self.assertEqual(full_name, "SteamShowcaseStudio-win64")
+        self.assertEqual(lite_name, "SteamShowcaseStudio-win64-lite")
+        self.assertIn("onnxruntime", full_cmd)
+        self.assertEqual(full_cmd[full_cmd.index("onnxruntime") - 1], "--collect-all")
+        self.assertIn("onnxruntime", lite_cmd)
+        self.assertEqual(lite_cmd[lite_cmd.index("onnxruntime") - 1], "--exclude-module")
+
+        # When onnxruntime is absent (Lite build), cutout & AI upscaler fail fast BEFORE downloading any model
+        with (
+            patch.object(ai_cutout, "is_onnxruntime_available", return_value=False),
+            patch.object(ai_cutout, "ensure_model") as mock_dl_cut,
+            patch.object(upscaler, "is_onnxruntime_available", return_value=False),
+            patch.object(upscaler, "ensure_sr_model") as mock_dl_sr,
+        ):
+            with self.assertRaises(RuntimeError) as e1:
+                ai_cutout._get_session(allow_download=True)
+            self.assertIn("AI_RUNTIME_UNAVAILABLE", str(e1.exception))
+            mock_dl_cut.assert_not_called()
+
+            with self.assertRaises(RuntimeError) as e2:
+                upscaler.upscale_frames([self.art], mode="ai", allow_download=True)
+            self.assertIn("AI_RUNTIME_UNAVAILABLE", str(e2.exception))
+            mock_dl_sr.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

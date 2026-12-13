@@ -43,7 +43,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from PIL import Image
 
 from core import __version__
-from core.ai_cutout import is_model_available
+from core.ai_cutout import is_model_available, is_onnxruntime_available
 from core.effects import discover_user_effects, resolve_user_effects_dir
 from core.media import (
     GIF_EXTS,
@@ -910,8 +910,11 @@ class StudioHandler(BaseHTTPRequestHandler):
                 except Exception:
                     init_media = None
             steam_state = read_cached_steam_session()
+            ai_rt = is_onnxruntime_available()
             self._send_json({
                 "version": __version__,
+                "edition": "full" if ai_rt else "lite",
+                "ai_runtime": ai_rt,
                 "gifsicle": bool(find_gifsicle()),
                 "ai_model": is_model_available(),
                 "sr_model": is_sr_model_available(),
