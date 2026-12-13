@@ -64,6 +64,17 @@ class TestStudioSecurityAndAPIs(unittest.TestCase):
         text = body.decode("utf-8")
         self.assertIn(studio.STUDIO_TOKEN, text)
         self.assertNotIn("__STUDIO_TOKEN__", text)
+        self.assertIn("function initTools(", text)
+        for removed in ("v-style", "id=\"jacket\"", "opt-compression", "projects-toggle", "save-preset", "project-file", "listProjects("):
+            self.assertNotIn(removed, text)
+
+    def test_queue_routes_require_token(self):
+        for route in ("/api/draft", "/api/jobs", "/api/retry", "/api/build"):
+            status, _ = self._req("POST", route, b"{}")
+            self.assertEqual(status, 403)
+        status, raw = self._req("POST", "/api/jobs", b"{}", {"X-Studio-Token": studio.STUDIO_TOKEN})
+        self.assertEqual(status, 200)
+        self.assertIsInstance(json.loads(raw)["jobs"], list)
 
     def test_rejects_foreign_origin_and_host(self) -> None:
         status, _ = self._req("GET", "/api/init", headers={"Origin": "https://evil.example"})

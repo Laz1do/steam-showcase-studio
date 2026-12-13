@@ -288,24 +288,43 @@ def _encode_single_ffmpeg_gif(
     return out_path.stat().st_size
 
 
-def _try_gifsicle_compress(src: Path, dst: Path, lossy: int, colors: int) -> Optional[int]:
-    """Run bundled or PATH gifsicle optimization (`--optimize=2 --lossy=N` — 6-10x faster than -O3 with ~same size)."""
+def _try_gifsicle_compress(
+    src: Path,
+    dst: Path,
+    lossy: int,
+    colors: int,
+    preserve_frames: bool = False,
+    expected_frames: Optional[int] = None,
+) -> Optional[int]:
+    """Run bundled or PATH gifsicle optimization (`--lossy=N`).
+
+    Uses `--optimize=1` (instead of `--optimize=2`) whenever exact per-frame timeline preservation is
+    required so gifsicle never collapses identical consecutive frames and breaks GCE delay rewriting
+    or multi-slice sync.
+    """
     gifsicle = find_gifsicle()
     if not gifsicle:
         return None
-    cmd = [gifsicle, "--optimize=2", f"--lossy={lossy}"]
+    opt_flag = "--optimize=1" if preserve_frames else "--optimize=2"
+    cmd = [gifsicle, opt_flag, f"--lossy={lossy}"]
     if colors < 255:
         cmd.append(f"--colors={colors}")
     cmd += [str(src), "-o", str(dst)]
     proc = subprocess.run(cmd, capture_output=True)
     if proc.returncode == 0 and dst.exists():
+        if preserve_frames and expected_frames is not None:
+            try:
+                if len(find_gce_delay_offsets(dst.read_bytes())) != expected_frames:
+                    return None
+            except Exception:
+                return None
         return dst.stat().st_size
     return None
 
 
 def _subsample_frames(frames: List[Image.Image], src_fps: float, dst_fps: float) -> Tuple[List[Image.Image], float]:
     """Downsample frames to dst_fps preserving total animation duration."""
-    if len(frames) <= 1 or dst_fps >= src_fps - 0.05:
+    if len(frames) <= 1 or dst_fps >= src_fps - 1e-8:
         return frames, src_fps
     total_sec = len(frames) / src_fps
     n_out = max(2, int(round(total_sec * dst_fps)))
@@ -368,6 +387,40 @@ def compact_motion_adaptive_frames(
     return kept_frames, kept_delays
 
 
+def shared_timeline(panels, fps, seconds, threshold):
+    """A change in any panel advances every panel, including waterfall rows."""
+    n = len(panels[0])
+    base = bresenham_centisecond_delays(n, seconds or n / fps)
+    if n <= 2:
+        return list(range(n)), base
+
+    def thumbnails(index):
+        return [np.asarray(panel[index].convert("RGBA").resize((96, 96), Image.Resampling.BILINEAR),
+                           dtype=np.int16) for panel in panels]
+
+    keep, delays, ref = [0], [base[0]], thumbnails(0)
+    for i in range(1, n):
+        cur = thumbnails(i)
+        # Score each region separately so a moving detail on a narrow panel survives.
+        if delays[-1] + base[i] > 200 or any(
+            np.count_nonzero(np.max(np.abs(a - b), axis=2) > threshold) >= 32 for a, b in zip(cur, ref)
+        ):
+            keep.append(i)
+            delays.append(base[i])
+            ref = cur
+        else:
+            delays[-1] += base[i]
+    if len(keep) == 1:
+        mid = n // 2
+        return [0, mid], [sum(base[:mid]), sum(base[mid:])]
+    return keep, delays
+
+
+def gif_delays(path):
+    data = path.read_bytes()
+    return [int.from_bytes(data[i:i + 2], "little") for i in find_gce_delay_offsets(data)]
+
+
 def encode_steam_gif(
     frames: List[Image.Image],
     out_path: Path,
@@ -381,6 +434,8 @@ def encode_steam_gif(
     motion_adaptive: bool = False,
     motion_threshold: float = 5.5,
     locked_fps: Optional[float] = None,
+    source_delays: Optional[List[int]] = None,
+    strict_lock: bool = False,
 ) -> EncodeResult:
     """Encode frames to a Steam-ready animated GIF strictly fitted under `target_mb` (default 4.90 MB <= 5 MB).
 
@@ -392,7 +447,11 @@ def encode_steam_gif(
     5. Apply Workshop transparent bottom pad + Logical Screen Height restore + 0x3B -> 0x21 tail patch.
     """
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    target_bytes = int(target_mb * 1024 * 1024)
+    if target_mb <= 0:
+        raise ValueError("Invalid target size")
+    if source_delays is not None and len(source_delays) != len(frames):
+        raise ValueError("Frame timeline mismatch")
+    target_bytes = int(min(5, target_mb) * 1024 * 1024)
     orig_w, orig_h = frames[0].size
     total_duration_sec = exact_loop_seconds if (exact_loop_seconds and exact_loop_seconds > 0) else (len(frames) / max(fps, 0.1))
 
@@ -401,7 +460,7 @@ def encode_steam_gif(
     if len(frames) == 1:
         fps_candidates = [fps]
     elif locked_fps is not None and locked_fps > 0:
-        # Lock secondary slices to the primary slice's winning FPS (with half-rate harmonic as absolute fallback)
+        # Prefer the requested rate. The caller reconciles secondary fallback rates.
         lock_val = min(float(locked_fps), float(fps))
         fps_candidates = [lock_val]
     else:
@@ -431,7 +490,7 @@ def encode_steam_gif(
         if low_colors:
             search_passes.append((lf, low_colors, 12))
         # Exact harmonic half-rate fallback only if locked FPS physically cannot fit <= 5MB
-        if lf >= 10.0:
+        if lf >= 10.0 and not strict_lock:
             half_lf = max(5.0, lf / 2.0)
             search_passes.append((half_lf, high_colors, 12))
             if low_colors:
@@ -458,7 +517,7 @@ def encode_steam_gif(
                 search_passes.append((f, low_colors, 12))
 
     use_trans = has_transparency or (workshop_height_pad > 0)
-    shared_median_ref = _compute_median_ref(frames) if len(frames) > 2 else None
+    shared_median_ref = None
 
     best_bytes: Optional[bytes] = None
     best_meta: Optional[Tuple[int, float, int, str, bool, Optional[List[int]]]] = None  # (n_frames, actual_fps, colors, dither, used_gs, custom_delays_cs)
@@ -472,9 +531,15 @@ def encode_steam_gif(
         for cand_fps, color_ladder, stab_thresh in search_passes:
             sub_frames, actual_fps = _subsample_frames(frames, fps, cand_fps)
             if stab_thresh > 0:
+                if shared_median_ref is None:
+                    shared_median_ref = _compute_median_ref(frames)
                 sub_frames = _stabilize_static_pixels(sub_frames, stab_thresh, ref_rgba=shared_median_ref)
             custom_delays_cs: Optional[List[int]] = None
-            if motion_adaptive and len(sub_frames) > 2:
+            if source_delays is not None:
+                # Use precisely the source intervals selected by _subsample_frames.
+                boundaries = [i * len(frames) // len(sub_frames) for i in range(len(sub_frames) + 1)]
+                custom_delays_cs = [sum(source_delays[a:b]) for a, b in zip(boundaries, boundaries[1:])]
+            elif motion_adaptive and len(sub_frames) > 2:
                 sub_frames, custom_delays_cs = compact_motion_adaptive_frames(
                     sub_frames,
                     actual_fps,
@@ -511,9 +576,20 @@ def encode_steam_gif(
                 # Targeted gifsicle rescue: FFmpeg +transdiff already handles inter-frame delta coding;
                 # gifsicle -O2 --lossy saves an extra ~10-25% in ~6s, ideal for rescuing borderline GIFs (<=1.32x budget)
                 # right at full 255 colors without dropping FPS!
+                preserve_gs = bool(
+                    custom_delays_cs is not None
+                    or (exact_loop_seconds and exact_loop_seconds > 0 and len(enc_frames) > 1)
+                )
                 if find_gifsicle() and sz <= target_bytes * 1.32:
                     for lossy in (45, 100):
-                        gs_sz = _try_gifsicle_compress(cand_path, gs_path, lossy, color_ladder[0])
+                        gs_sz = _try_gifsicle_compress(
+                            cand_path,
+                            gs_path,
+                            lossy,
+                            color_ladder[0],
+                            preserve_frames=preserve_gs,
+                            expected_frames=len(enc_frames),
+                        )
                         if gs_sz and gs_sz < len(best_bytes):
                             best_bytes = gs_path.read_bytes()
                             best_meta = (len(enc_frames), actual_fps, color_ladder[0], f"{d_label}+gs{lossy}", True, custom_delays_cs)
@@ -557,7 +633,14 @@ def encode_steam_gif(
 
                     if find_gifsicle() and low_sz <= target_bytes * 1.32:
                         for lossy in (60, 120):
-                            gs_sz = _try_gifsicle_compress(cand_path, gs_path, lossy, color_ladder[-1])
+                            gs_sz = _try_gifsicle_compress(
+                                cand_path,
+                                gs_path,
+                                lossy,
+                                color_ladder[-1],
+                                preserve_frames=preserve_gs,
+                                expected_frames=len(enc_frames),
+                            )
                             if gs_sz and gs_sz < len(best_bytes):
                                 best_bytes = gs_path.read_bytes()
                                 best_meta = (len(enc_frames), actual_fps, color_ladder[-1], f"{d_label}+gs{lossy}", True, custom_delays_cs)
@@ -577,10 +660,14 @@ def encode_steam_gif(
 
     # Apply variable motion-adaptive delays or exact Bresenham delay sync
     if chosen_delays_cs is not None and len(chosen_delays_cs) == n_frames:
-        rewrite_gif_delays(data, chosen_delays_cs)
+        if not rewrite_gif_delays(data, chosen_delays_cs):
+            raise ValueError("GIF 帧数与时间轴不符")
+        actual_fps = n_frames * 100 / sum(chosen_delays_cs)
     elif exact_loop_seconds and exact_loop_seconds > 0 and n_frames > 1:
         delays_cs = bresenham_centisecond_delays(n_frames, exact_loop_seconds)
-        rewrite_gif_delays(data, delays_cs)
+        if not rewrite_gif_delays(data, delays_cs):
+            raise ValueError("GIF 帧数与循环时长不符")
+        actual_fps = n_frames * 100 / sum(delays_cs)
 
     # Apply Steam hex patches (Workshop logical height restore + 0x3B -> 0x21 tail byte)
     logical_h = orig_h if workshop_height_pad > 0 else None

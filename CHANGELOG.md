@@ -4,6 +4,18 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Trim & Side-by-Side Local Preview (`--draft`)**: Trim in/out points directly in the workbench, compare original vs. composite side by side (up to 3s, 6 FPS, 18 frames, local-only), toggle auto-update, or switch to simulated Steam Profile View to inspect background & panel gaps.
+- **Full-Face Animated Vinyl Record Mode (`vinyl`)**: Supports static images, GIFs, and videos; center-crops to a solid-center full-face spinning vinyl disc with transparent corners and groove sheen, exporting `record.gif`, `player.txt`, and `preview.html` locally for Steam Collected Guide cards.
+- **Local Batch Queue & Persistent Task History**: Queue multiple local files sequentially with isolated output directories, live cancel/retry, and automatic restoration of up to 30 completed/recoverable entries across restarts.
+- **Upload Checkpoint Resume & Equip-Only Retry (`--resume`)**: Saves per-slice progress to `upload_pending.json` (promoted atomically to `uploaded_items.json` on completion), verifies Steam account & file SHA256 signature on resume, and lets failed equips retry without re-uploading slices.
+
+### Fixed
+- **Shared Multi-Slice & Waterfall Timeline Sync**: All panels across 2-piece, multi-panel, and waterfall GIFs share one unified clock (including `--motion-adaptive`), verified per-frame after export. Uses `gifsicle --optimize=1` with GCE frame-count verification when exact timeline sync is active so lossy rescue never collapses frames and desynchronizes panels.
+- **Upload Safety & Packaging**: Blocks uploading draft/vinyl artifacts as multi-panel showcases while preserving waterfall subdirectory upload support (`row_N/`), cleans up draft/vinyl `_cache` folders automatically, scales `--draft` frame/watermark overlays proportionally, and bundles `studio_tools.js` + `core.vinyl` into both wheel and Windows `.exe` builds.
+
 ## [1.0.5] - 2026-12-11
 
 ### Fixed

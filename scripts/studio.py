@@ -12,6 +12,8 @@ import json
 import mimetypes
 import os
 import re
+import queue
+import shutil
 import secrets
 import subprocess
 import sys
@@ -190,7 +192,7 @@ def _open_local_path(target: Path) -> None:
 
 
 def _has_running_job() -> bool:
-    return any(j.get("status") == "running" for j in JOBS.values())
+    return any(j.get("status") in ("queued", "running") for j in JOBS.copy().values())
 
 
 def _run_steam_login(force_relogin: bool) -> None:
@@ -240,14 +242,19 @@ def probe_media_summary(path: Path) -> dict:
     with Image.open(path) as im:
         n_frames = int(getattr(im, "n_frames", 1) or 1)
         is_anim = bool(getattr(im, "is_animated", False)) or n_frames > 1
+        duration = 0
+        if is_anim:
+            for i in range(n_frames):
+                im.seek(i)
+                duration += max(20, im.info.get("duration", 100) or 100)
         return {
             "path": str(path),
             "name": path.name,
             "kind": "gif" if is_anim else "image",
             "width": im.width,
             "height": im.height,
-            "fps": None,
-            "duration": None,
+            "fps": round(n_frames * 1000 / duration, 2) if duration else None,
+            "duration": round(duration / 1000, 3) if duration else None,
         }
 
 
@@ -272,12 +279,24 @@ def build_cli_argv_from_payload(payload: dict) -> tuple[list[str], Path]:
         raise PermissionError("输入素材未通过导入校验，请先在工作台导入素材")
 
     mode = payload.get("mode", "artwork")
+    if mode not in ("artwork", "featured", "guide", "screenshot", "workshop", "vinyl"):
+        raise ValueError("Invalid mode")
     is_static = bool(payload.get("is_static", False))
     cutout = payload.get("cutout", "none")
 
     safe_stem = re.sub(r"[^0-9A-Za-z_\u4e00-\u9fff-]+", "_", src.stem)[:24] or "showcase"
     tag = "static" if is_static else "anim"
     out_dir = (src.parent if src.parent != STAGING_DIR else Path.home() / "Downloads") / f"steam_{mode}_{tag}_{safe_stem}"
+
+    if mode == "vinyl":
+        argv = ["vinyl", "-i", str(src), "-o", str(out_dir)]
+        for key in ("size", "duration", "start", "fps", "title", "artist", "lyrics", "length"):
+            value = payload.get(key)
+            if _present(value):
+                argv.append(f"--{key}={value}")
+        if payload.get("reverse"):
+            argv.append("--reverse")
+        return argv, out_dir
 
     argv = ["build", "-m", mode, "-o", str(out_dir)]
 
@@ -458,23 +477,13 @@ def _update_job_progress(job: Dict[str, Any], line: str, has_upload: bool) -> No
 
 
 def _finalize_job_outputs(job: Dict[str, Any], out_dir: Path) -> None:
-    job["status"] = "done"
-    job["progress"] = 100
-    job["stage"] = "全部完成"
-    mf = out_dir / "manifest.json"
-    if mf.exists():
-        job["manifest"] = json.loads(mf.read_text(encoding="utf-8"))
-    up = out_dir / "uploaded_items.json"
-    if up.exists():
-        job["uploaded"] = json.loads(up.read_text(encoding="utf-8"))
-    eq = out_dir / "equipped_result.json"
-    if eq.exists():
-        job["equipped"] = json.loads(eq.read_text(encoding="utf-8"))
+    _artifacts(job)
+    job.update(status="done", progress=100, stage="全部完成")
 
 
 def _cli_uses_steam_edge(cli_argv: list[str]) -> bool:
     """Return True if this CLI invocation will launch Playwright Edge against edge_profile."""
-    if "--upload" in cli_argv or "--auto-equip" in cli_argv:
+    if (cli_argv and cli_argv[0] in ("upload", "equip")) or "--upload" in cli_argv or "--auto-equip" in cli_argv:
         return True
     for i, tok in enumerate(cli_argv):
         if tok == "--bg" and i + 1 < len(cli_argv):
@@ -557,6 +566,7 @@ def run_build_job(job_id: str, cmd: list[str], out_dir: Path, has_upload: bool, 
             for line in proc.stdout:
                 job["logs"] += line
                 _update_job_progress(job, line, has_upload)
+            proc.stdout.close()
             rc = proc.wait()
         if job.get("cancel_requested"):
             job["status"] = "cancelled"
@@ -582,6 +592,10 @@ def run_build_job(job_id: str, cmd: list[str], out_dir: Path, has_upload: bool, 
 
 def cancel_build_job(job_id: str) -> bool:
     job = JOBS.get(job_id)
+    with QUEUE_LOCK:
+        if job and job["status"] == "queued":
+            job.update(status="cancelled", stage="已取消", cancel_requested=True)
+            return True
     if not job or job.get("status") != "running":
         return False
     job["cancel_requested"] = True
@@ -605,6 +619,183 @@ def cancel_build_job(job_id: str) -> bool:
         except Exception:
             pass
     return True
+
+
+WORK = queue.Queue()
+QUEUE_LOCK = threading.Lock()
+WORKER = None
+COMMANDS = {}
+HISTORY = STAGING_DIR.parent / "studio_history.json"
+DRAFTS = STAGING_DIR.parent / "drafts"
+
+
+def _artifacts(job):
+    folder = Path(job["out_dir"])
+    for name, key in (("manifest", "manifest"), ("uploaded_items", "uploaded"),
+                      ("upload_pending", "partial"), ("equipped_result", "equipped")):
+        path = folder / (name + ".json")
+        if path.is_file():
+            try:
+                job[key] = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                job.pop(key, None)
+        else:
+            job.pop(key, None)
+    files = (job.get("manifest") or {}).get("files", [])
+    job["over_limit"] = any(not f.get("within_5mb", True) for f in files)
+
+
+def _save_history():
+    # Only remember locally issued result directories. Never re-run jobs on startup.
+    recent = [{k: job.get(k) for k in ("id", "name", "out_dir", "status", "deploy", "slot")}
+              for job in JOBS.copy().values() if not job.get("draft") and not job.get("replaced") and (
+                  job.get("manifest") or job.get("status") == "running")]
+    HISTORY.parent.mkdir(parents=True, exist_ok=True)
+    tmp = HISTORY.with_suffix(".tmp")
+    tmp.write_text(json.dumps(recent[-30:]), encoding="utf-8")
+    tmp.replace(HISTORY)
+
+
+def _restore_history():
+    if not HISTORY.is_file():
+        return
+    try:
+        entries = json.loads(HISTORY.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(entries, list):
+        return
+    for job in entries:
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            if not isinstance(job, dict) or not job.get("id") or not job.get("out_dir"):
+                continue
+            folder = Path(job["out_dir"]).resolve()
+            if not folder.name.startswith("steam_") or not (folder / "manifest.json").is_file():
+                continue
+            _artifacts(job)
+            if not job.get("manifest"):
+                continue
+            register_allowed_dir(folder)
+            if job.get("status") == "running":
+                job["status"] = "done" if job.get("equipped") or (
+                    job.get("uploaded") and job.get("deploy") == "upload") else "error"
+            job.update(progress=100 if job.get("status") == "done" else 0, logs="", stage=job.get("status") or "done")
+            JOBS[job["id"]] = job
+
+
+def _worker():
+    while True:
+        jid = WORK.get()
+        job = JOBS[jid]
+        try:
+            with QUEUE_LOCK:
+                if job["status"] == "cancelled":
+                    continue
+                job.update(status="running", stage="正在启动", progress=6)
+            args = COMMANDS[jid]
+            folder = Path(job["out_dir"])
+            uses_steam = _cli_uses_steam_edge(args)
+            upload = job["deploy"] != "local"
+            if upload:
+                with contextlib.suppress(OSError):
+                    _save_history()
+            if getattr(sys, "frozen", False):
+                run_build_job_inprocess(jid, args, folder, upload)
+            else:
+                run_build_job(jid, [sys.executable, "-B", "-u", str(CLI_PATH)] + args,
+                              folder, upload, uses_steam)
+            if job["status"] != "done":
+                _artifacts(job)
+            if job["status"] == "error" and job.get("over_limit"):
+                job["stage"] = "超过 5 MB，请缩短时长或降低帧率"
+            if job["draft"]:
+                # A browser may still be viewing a recent proxy. Keep a small rolling window.
+                finished = [j for j in JOBS.copy().values() if j.get("draft") and
+                            j["status"] not in ("running", "queued")]
+                for old in finished[:-12]:
+                    key = old["id"]
+                    old_dir = DRAFTS / key
+                    if old_dir.resolve().parent == DRAFTS.resolve() and re.fullmatch(r"[a-f0-9]{12}", key):
+                        shutil.rmtree(old_dir, ignore_errors=True)
+                        JOBS.pop(key, None)
+                        COMMANDS.pop(key, None)
+                        with STATE_LOCK:
+                            ALLOWED_DIRS.discard(old_dir.resolve())
+            else:
+                with contextlib.suppress(OSError):
+                    _save_history()
+        except Exception as exc:
+            job.update(status="error", stage=str(exc))
+        finally:
+            WORK.task_done()
+
+
+def enqueue(payload, draft=False, retry=None):
+    global WORKER
+    jid = uuid.uuid4().hex[:12]
+    if retry:
+        prior = JOBS[retry]
+        if prior.get("replaced"):
+            raise ValueError("请从最近一次任务重试")
+        if prior.get("draft") or prior["status"] not in ("cancelled", "error"):
+            raise ValueError("Job is not retryable")
+        folder = Path(prior["out_dir"])
+        deploy, slot, name = prior["deploy"], prior["slot"], prior["name"]
+        if prior.get("manifest") and not prior.get("over_limit") and deploy != "local":
+            args = ["upload", str(folder), "--resume", "--no-editor"]
+            if deploy == "auto-equip":
+                if prior.get("uploaded") and not prior.get("partial"):
+                    args = ["equip", str(folder)]
+                else:
+                    args.append("--auto-equip")
+                if _present(slot):
+                    args += ["--equip-slot", str(slot)]
+        else:
+            args = COMMANDS[retry]
+    else:
+        src = Path(payload["input_path"])
+        name = src.name
+        deploy = payload.get("deploy", "local")
+        if deploy not in ("local", "upload", "auto-equip"):
+            raise ValueError("Invalid delivery mode")
+        slot = payload.get("equip_slot")
+        if draft:
+            if payload.get("mode") == "vinyl":
+                raise ValueError("Use the live vinyl preview")
+            seconds = float(payload.get("duration") or payload.get("media_duration") or 4)
+            if payload.get("media_duration"):
+                seconds = min(seconds, float(payload["media_duration"]))
+            fps = float(payload.get("fps") or payload.get("media_fps") or 16)
+            payload = dict(payload, deploy="local", duration=min(3, max(.5, seconds)), fps=max(1, min(6, fps)),
+                           with_avatar=False)
+            deploy = "local"
+        if payload.get("mode") == "vinyl":
+            deploy = "local"
+        args, base = build_cli_argv_from_payload(payload)
+        folder = (DRAFTS / jid if draft else base.with_name(base.name + "_" + jid[:8])).resolve()
+        args[args.index("-o") + 1] = str(folder)
+        if draft:
+            args += ["--draft", "--max-frames", "18"]
+            if _present(slot):
+                args += ["--equip-slot", str(slot)]
+    with QUEUE_LOCK:
+        if any(j["out_dir"] == str(folder) and j["status"] in ("queued", "running") for j in JOBS.values()):
+            raise ValueError("Already queued")
+        if WORK.qsize() >= 100:
+            raise ValueError("Queue full")
+        register_allowed_dir(folder)
+        JOBS[jid] = {"id": jid, "status": "queued", "stage": "排队中", "progress": 0, "name": name,
+                     "deploy": deploy, "slot": slot, "draft": draft, "cancel_requested": False,
+                     "used_ai": "--blend" in args and args[args.index("--blend")+1] in ("ai", "ai-static"),
+                     "out_dir": str(folder), "logs": f">>> 输出目录: {folder}\n"}
+        if retry:
+            prior["replaced"] = True
+        COMMANDS[jid] = args
+        WORK.put(jid)
+        if not WORKER or not WORKER.is_alive():
+            WORKER = threading.Thread(target=_worker, daemon=True)
+            WORKER.start()
+    return {"job_id": jid, "out_dir": str(folder)}
 
 
 class StudioHandler(BaseHTTPRequestHandler):
@@ -655,7 +846,8 @@ class StudioHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path in ("/", "/index.html"):
             html_text = UI_HTML_PATH.read_text(encoding="utf-8").replace("__STUDIO_TOKEN__", STUDIO_TOKEN)
-            raw = html_text.encode("utf-8")
+            tools = UI_HTML_PATH.with_name("studio_tools.js").read_text(encoding="utf-8")
+            raw = html_text.replace("/* STUDIO_TOOLS */", tools).encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
@@ -951,7 +1143,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             if not job:
                 self._send_json({"error": "Job not found"}, 404)
                 return
-            self._send_json(job)
+            self._send_json(job.copy())
             return
 
         self.send_error(404)
@@ -1134,49 +1326,28 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "任务不存在或已结束"}, 404)
             return
 
-        if parsed.path == "/api/build":
-            if _has_running_job():
-                self._send_json({"error": "当前已有展柜制作任务正在运行，请等待完成或先中止当前任务"}, 409)
-                return
-            if STEAM_AUTH["busy"]:
-                self._send_json({"error": "正在等待 Steam 登录完成，请先完成登录或关闭登录窗口"}, 409)
-                return
+        if parsed.path in ("/api/build", "/api/draft", "/api/retry", "/api/jobs"):
             try:
-                payload = json.loads(body.decode("utf-8"))
-                cli_argv, out_dir = build_cli_argv_from_payload(payload)
-                register_allowed_dir(out_dir)
-                jid = uuid.uuid4().hex[:10]
-                has_upload = payload.get("deploy", "local") in ("upload", "auto-equip")
-                JOBS[jid] = {
-                    "id": jid,
-                    "status": "running",
-                    "progress": 6,
-                    "stage": "正在启动处理流水线",
-                    "cancel_requested": False,
-                    "out_dir": str(out_dir),
-                    "logs": f">>> 输出目录: {out_dir}\n",
-                    "manifest": None,
-                    "uploaded": None,
-                    "equipped": None,
-                }
-                if getattr(sys, "frozen", False):
-                    t = threading.Thread(
-                        target=run_build_job_inprocess,
-                        args=(jid, cli_argv, out_dir, has_upload),
-                        daemon=True,
-                    )
+                data = json.loads(body.decode("utf-8") or "{}")
+                if not isinstance(data, dict):
+                    raise ValueError("Expected a JSON object")
+                if parsed.path == "/api/jobs":
+                    self._send_json({"jobs": [
+                        {key: job.get(key) for key in ("id", "name", "status", "progress", "stage", "deploy",
+                                                       "over_limit", "out_dir")} |
+                        {"ready": bool(job.get("manifest")),
+                         "retryable": jid in COMMANDS or (job.get("deploy") != "local" and bool(job.get("manifest"))),
+                         "equippable": bool(job.get("uploaded") and not job.get("partial") and job.get("deploy") == "auto-equip")}
+                        for jid, job in JOBS.copy().items() if not job.get("draft") and not job.get("replaced")]})
+                elif STEAM_AUTH["busy"]:
+                    self._send_json({"error": "正在等待 Steam 登录完成"}, 409)
+                elif parsed.path == "/api/retry":
+                    self._send_json(enqueue({}, retry=data["job_id"]))
                 else:
-                    cmd = [sys.executable, "-B", "-u", str(CLI_PATH)] + cli_argv
-                    t = threading.Thread(
-                        target=run_build_job,
-                        args=(jid, cmd, out_dir, has_upload, _cli_uses_steam_edge(cli_argv)),
-                        daemon=True,
-                    )
-                t.start()
-                self._send_json({"job_id": jid, "out_dir": str(out_dir)})
+                    self._send_json(enqueue(data, draft=parsed.path == "/api/draft"))
             except PermissionError as e:
                 self._send_json({"error": str(e)}, 403)
-            except Exception as e:
+            except (ValueError, TypeError, KeyError, OSError) as e:
                 self._send_json({"error": str(e)}, 400)
             return
 
@@ -1197,6 +1368,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         os.environ.setdefault("STEAM_SHOWCASE_NO_UPDATE_CHECK", "1")
 
     _cleanup_old_staging()
+    _restore_history()
+    if DRAFTS.is_dir():
+        for folder in DRAFTS.iterdir():
+            if re.fullmatch(r"[a-f0-9]{12}", folder.name) and folder.stat().st_mtime < time.time() - 86400:
+                shutil.rmtree(folder, ignore_errors=True)
 
     if args.file:
         p = Path(args.file.strip("\"'"))

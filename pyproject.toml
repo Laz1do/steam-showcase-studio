@@ -60,7 +60,7 @@ include-package-data = true
 "steam_showcase_studio.custom_effects" = "scripts/custom_effects"
 
 [tool.setuptools.package-data]
-"steam_showcase_studio" = ["studio_ui.html"]
+"steam_showcase_studio" = ["studio_ui.html", "studio_tools.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -46,6 +46,7 @@ jobs:
           with zipfile.ZipFile(wheels[0]) as zf:
               names = zf.namelist()
               assert 'steam_showcase_studio/studio_ui.html' in names, f'Missing studio_ui.html in {names}'
+              assert 'steam_showcase_studio/studio_tools.js' in names
               assert not any(n.startswith('core/') for n in names), f'Top-level core collision: {names}'
               print('Wheel verified:', wheels[0], len(names), 'entries')
           "

@@ -621,7 +621,8 @@ def overlay_text_and_watermark(
     g_rgb = parse_hex_color(glow_color, (102, 192, 244))
 
     # For 2-piece artwork showcase, center primary text inside the 506px main column rather than across the 9px gap
-    text_box_w = spec.slices[0].width if (spec and spec.key in ("artwork", "screenshot")) else w
+    sx = (w / float(spec.canvas_width)) if (spec and spec.canvas_width > 0) else 1.0
+    text_box_w = int(round(spec.slices[0].width * sx)) if (spec and spec.key in ("artwork", "screenshot")) else w
     t_size = title_size or max(20, int(round(text_box_w * 0.068)))
     sub_size = max(14, int(round(t_size * 0.52)))
     wm_size = max(11, int(round(w * 0.020)))
@@ -713,12 +714,14 @@ def overlay_text_and_watermark(
             # Optional vertical watermark on 100px side panel for 2-piece showcases
             if spec and spec.key in ("artwork", "screenshot") and len(spec.slices) >= 2:
                 side = spec.slices[1]
+                side_x = int(round(side.x * sx))
+                side_w = max(1, int(round(side.width * sx)))
                 wm_img = Image.new("RGBA", (ww + 8, wh + 8), (0, 0, 0, 0))
                 dw = ImageDraw.Draw(wm_img)
                 dw.text((5, 5), watermark, font=f_wm, fill=(0, 0, 0, 130))
                 dw.text((4, 4), watermark, font=f_wm, fill=(235, 240, 250, 150))
                 rot = wm_img.rotate(90, expand=True)
-                rx = side.x + (side.width - rot.width) // 2
+                rx = max(0, min(w - rot.width, side_x + (side_w - rot.width) // 2))
                 ry = max(12, h - rot.height - 14)
                 txt_layer.alpha_composite(rot, (rx, ry))
 

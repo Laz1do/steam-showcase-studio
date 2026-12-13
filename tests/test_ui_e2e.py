@@ -50,6 +50,8 @@ class TestWorkbenchUIE2E(unittest.TestCase):
             Image.new("RGB", (1200, 700), (75, 105, 145)).save(sample)
 
             env = os.environ.copy()
+            env["USERPROFILE"] = env["HOME"] = str(root)
+            (root / "Downloads").mkdir()
             env["STEAM_SHOWCASE_PROFILE"] = str(root / "empty_prof")
             env["STEAM_SHOWCASE_EFFECTS_DIR"] = str(fx_dir)
             env["PYTHONUTF8"] = "1"
@@ -133,6 +135,36 @@ class TestWorkbenchUIE2E(unittest.TestCase):
                     m_out = re.search(r">>> 输出目录:\s*(.+)", log_txt)
                     if m_out:
                         out_dir_to_clean = Path(m_out.group(1).strip())
+                    # 5. Local comparison and profile preview work without project controls.
+                    page.locator("#preview-btn").click()
+                    page.locator("#after img").wait_for(timeout=15000)
+                    page.locator("#profile-preview").check()
+                    self.assertTrue(page.locator("#compare.profile").is_visible())
+                    self.assertEqual(page.locator("#projects-toggle, #projects, #opt-compression").count(), 0)
+                    self.assertTrue(page.locator("#deploy-seg [data-val=local].active").is_visible())
+
+                    # 6. The single-cover workflow must work without a Steam account.
+                    page.locator('#nav-list [data-mode="vinyl"]').click()
+                    self.assertEqual(page.locator("#v-style, #jacket").count(), 0)
+                    self.assertEqual(page.locator("#disc img").count(), 1)
+                    self.assertTrue(page.locator("#disc img").evaluate(
+                        "img => img.offsetWidth === img.parentElement.clientWidth && "
+                        "img.offsetHeight === img.parentElement.clientHeight"
+                    ))
+                    page.locator("#v-title").fill("Studio test")
+                    page.locator("#v-size").select_option("150")
+                    page.locator("#v-duration").fill("1")
+                    self.assertIn("Studio test", page.locator("#player").inner_text())
+                    page.locator("#btn-run").click()
+                    page.locator("#result-card.active").wait_for(timeout=20000)
+                    self.assertEqual(page.locator("#result-gallery img").count(), 1)
+                    self.assertIn("record.gif", page.locator("#result-meta").inner_text())
+                    page.locator("#tasks-toggle").click()
+                    page.locator("#task-list .studio-row").nth(1).wait_for(timeout=5000)
+                    page.locator("#batch-files").set_input_files([str(sample), str(sample)])
+                    page.locator("#task-list .studio-row").nth(3).wait_for(timeout=15000)
+                    page.wait_for_function("document.querySelector('#task-count').textContent === ''", timeout=30000)
+                    self.assertEqual(page.locator("#task-list small").filter(has_text="已完成").count(), 4)
                     browser.close()
             finally:
                 proc.terminate()

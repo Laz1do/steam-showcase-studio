@@ -5,6 +5,8 @@
   <code>v1.0.5</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
+> **Latest on `main` (unreleased)** · [What’s new](#local-updates) · [Changelog](./CHANGELOG.md#unreleased) · Latest release: v1.0.5.
+
 > All-in-one **Steam Profile Showcase Builder & 4-Language Local Web Workbench** (`ZH / EN / JA / RU`) — featuring slim single-file Windows `.exe` releases, `pipx` / Scoop installs, and zero-F12 auto-upload & auto-equip.
 
 Turn any local video, GIF, or static artwork into pixel-accurate Steam profile showcases: interactive slice guide overlay & drag-to-frame preview, **camera stabilization** to lock background jitter and shrink GIF size, motion-aware variable frame delay (`≤ 5 MB` with smoother motion), `0x3B → 0x21` hex patching, **anime AI cutout with hair/arm cleanup, 3D depth parallax, and ambient edge light wrap**, folder batch processing, and zero-F12 browser auto-upload & auto-equip.
@@ -41,7 +43,7 @@ Turn any local video, GIF, or static artwork into pixel-accurate Steam profile s
 ### 2. Robust Media Decoding, Parallel Encoding & Seamless Loops
 - **Vertical Video, 4K, HDR & WebP/APNG Ready**: Fixes rotated phone video metadata (`90° / 270°`), downscales 4K video directly in FFmpeg, applies automatic HDR 10-bit BT.2020 -> sRGB tone mapping, and decodes animated `.webp` and `.apng`.
 - **Seamless Loops, Camera Stabilization & Golden Segment Finder**: Built-in `--loop-mode crossfade|pingpong`, `--auto-loop` (low-res full-clip scan for the cleanest loop seam), and `--stabilize` (2D FFT phase-correlation camera lock to cut shaky-clip GIF size by 30–50%).
-- **Parallel Multi-Slice Encoding + Cross-Slice FPS Lock**: Encodes the widest panel first to lock winning FPS, then encodes remaining slices concurrently via `ThreadPoolExecutor` (3–4× faster with zero seam desync), alongside `--motion-adaptive` VFR and `0x3B → 0x21` patching.
+- **Synchronized panels.** GIF panels and waterfall rows share a timeline by default. With `--motion-adaptive`, movement in any panel influences frame selection. The encoder checks frame delays and total duration after export. Use `--no-lock-fps` to encode panels independently.
 - **11 Built-in Effects + Hot-Loaded Plugins**: Drop custom `.py` effects into `~/.steam-showcase/effects/` for automatic AST-safe discovery in the workbench.
 
 ### 3. AI Cutout, Points Shop / Market Resolver & Proxy / Pre-flight
@@ -55,6 +57,39 @@ Turn any local video, GIF, or static artwork into pixel-accurate Steam profile s
 - **Localhost Security & Community Docs**: Strictly `127.0.0.1`, `Host`/`Origin`, per-session `X-Studio-Token`, path allowlist, plus [CHANGELOG.md](./CHANGELOG.md), [CONTRIBUTING.md](./CONTRIBUTING.md), and [SECURITY.md](./SECURITY.md).
 
 ---
+
+<a id="local-updates"></a>
+
+## Latest on `main` · Unreleased
+
+These features are available on the `main` branch. After installing dependencies, run `python -B scripts/studio.py` from the repository root (not yet included in the `v1.0.5` binary release).
+
+### Full-face vinyl records
+
+Choose **Vinyl record** and import a still image, animation or video. A circular center crop fills the entire disc, with a solid center and transparent corners. Keep the subject near the center of the source to avoid clipping it.
+
+1. Select a size (150, 300 or 450 px), seconds per revolution, frame rate and direction. Defaults are 300 px, 6 seconds per revolution and 20 FPS.
+2. Optionally enter the track, artist, running time and lyrics. Use **Copy player text** to copy the formatted text.
+3. Click **Export vinyl GIF**. Open `preview.html` to check the result and use `record.gif` and `player.txt` in a collected guide. Vinyl export is local only.
+
+```bash
+python -B scripts/steam_showcase.py vinyl -i cover.png -o out_record --title "Blue" --artist "Studio"
+```
+
+### Trim and preview
+
+Import a video or animation and drag the **In / out** sliders. Click **Render preview** to compare the original and composite side by side. **Auto update** refreshes the preview after you stop adjusting settings. **Profile view** shows the background and panel gaps. Previews stay local and use up to 3 seconds at 6 FPS (18 frames).
+
+### Batch processing and recovery
+
+**Local batch** processes selected files in sequence using the current settings and a separate folder for each job. In **Queue & history**, track progress, cancel a job, retry a failure or open a result. The workbench restores up to 30 entries after a restart if their output folders and `manifest.json` files are still available.
+
+| Situation | Workbench action | CLI example |
+| --- | --- | --- |
+| Some panels uploaded before an interruption | Use the original account and files, then select **Resume upload** | `python -B scripts/steam_showcase.py upload out_artwork --resume` |
+| All panels uploaded but equipping failed | Select **Retry equip only** to reuse the uploaded IDs | `python -B scripts/steam_showcase.py equip out_artwork` |
+
+Replace `out_artwork` with the original output directory. Both recovery commands connect to Steam. See [CHANGELOG.md](./CHANGELOG.md#unreleased) for full details.
 
 ## Quick Start
 

@@ -370,12 +370,17 @@ def fx_frame(frames: List[Image.Image], ctx: EffectContext) -> List[Image.Image]
     angles = np.arctan2(yy - h * 0.5, xx - w * 0.5)
 
     # Border mask per slice so 2-piece and 5-piece showcases each get a crisp glowing edge
+    # Scale slice coordinates proportionally when rendering reduced-resolution draft previews
+    sx = (w / float(ctx.spec.canvas_width)) if ctx.spec.canvas_width > 0 else 1.0
     mask = np.zeros((h, w), dtype=np.float32)
     for s in ctx.spec.slices:
-        x0, x1 = s.x, min(w, s.x + s.width)
+        x0 = max(0, min(w, int(round(s.x * sx))))
+        x1 = max(x0, min(w, int(round((s.x + s.width) * sx))))
+        if x1 <= x0:
+            continue
         mask[:thickness, x0:x1] = 1.0
         mask[h - thickness :, x0:x1] = 1.0
-        mask[:, x0 : x0 + thickness] = 1.0
+        mask[:, x0 : min(x1, x0 + thickness)] = 1.0
         mask[:, max(x0, x1 - thickness) : x1] = 1.0
 
     c1 = np.array(color1, dtype=np.float32).reshape(1, 1, 3)

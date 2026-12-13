@@ -112,6 +112,8 @@ def main() -> int:
         str(REPO_ROOT / "scripts"),
         "--add-data",
         ui_data_arg,
+        "--add-data",
+        f"{REPO_ROOT / 'scripts' / 'studio_tools.js'};scripts",
         "--collect-all",
         "imageio_ffmpeg",
         "--collect-all",
@@ -148,6 +150,8 @@ def main() -> int:
         "core.update_check",
         "--hidden-import",
         "core.uploader",
+        "--hidden-import",
+        "core.vinyl",
         *exclude_args,
         str(REPO_ROOT / "scripts" / "launcher.py"),
     ]

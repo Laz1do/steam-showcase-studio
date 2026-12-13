@@ -16,6 +16,7 @@ Powered by pre-installed Windows Microsoft Edge + Playwright with persistent log
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -670,6 +671,8 @@ def equip_showcase_dir(
         raise FileNotFoundError(f"找不到上传记录 {rec_path}，请先运行 upload 或 build --upload。")
 
     rec = json.loads(rec_path.read_text(encoding="utf-8"))
+    if (out_dir / "upload_pending.json").exists():
+        raise ValueError("上传尚未完成，请先续传。")
     mode = mode or rec.get("mode", "artwork")
     item_ids = [str(x["id"]) for x in rec.get("items", []) if x.get("id")]
     if not item_ids:
@@ -681,6 +684,8 @@ def equip_showcase_dir(
         context = _launch_persistent_edge(p, prof, headless=True, proxy=proxy)
         try:
             page = context.pages[0] if context.pages else context.new_page()
+            if rec.get("account") and rec["account"] != _get_steam_login_cookie_id(context):
+                raise ValueError("请使用原上传账号装柜。")
             shot = out_dir / "equipped_profile.png" if not dry_run else None
             try:
                 res = _equip_on_page(page, mode=mode, item_ids=item_ids, equip_slot=equip_slot, dry_run=dry_run, screenshot_path=shot)
@@ -871,6 +876,25 @@ def fetch_current_profile_background(
     }
 
 
+def _save_upload_record(path, record):
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _upload_signature(files, mode, blank_title, custom_title, out_dir: Optional[Path] = None):
+    entries = []
+    for file in files:
+        label = file.name
+        if out_dir is not None:
+            try:
+                label = file.resolve().relative_to(out_dir).as_posix()
+            except ValueError:
+                label = file.name
+        entries.append([label, hashlib.sha256(file.read_bytes()).hexdigest()])
+    return {"mode": mode, "blank_title": blank_title, "title": custom_title, "files": entries}
+
+
 def upload_showcase_dir(
     out_dir: Path,
     mode: Optional[str] = None,
@@ -883,6 +907,7 @@ def upload_showcase_dir(
     auto_equip: bool = False,
     equip_slot: Optional[int] = None,
     proxy: Optional[str] = None,
+    resume: bool = False,
 ) -> List[Dict[str, str]]:
     """Read `manifest.json` (or GIFs) in `out_dir`, upload all pieces to Steam, and optionally auto-equip."""
     out_dir = Path(out_dir).resolve()
@@ -896,11 +921,15 @@ def upload_showcase_dir(
                 "多展柜瀑布流目录包含多个独立展柜排（row_1/、row_2/…），请对每个 row_N 子目录分别执行 "
                 "`upload row_N --auto-equip --equip-slot N` 装配到各自槽位。"
             )
+        if manifest.get("mode") == "vinyl" or manifest.get("draft"):
+            raise ValueError("唱片和预览文件不使用多格展柜上传。")
         mode = mode or manifest.get("mode", "artwork")
         for entry in manifest.get("files", []):
             p = out_dir / entry["name"]
-            if p.exists():
-                files.append(p)
+            rp = p.resolve()
+            if not rp.is_file() or out_dir not in rp.parents:
+                raise ValueError(f"无效或缺失的切片: {p.name}")
+            files.append(rp)
     else:
         mode = mode or "artwork"
         files = sorted([p for p in out_dir.iterdir() if p.is_file() and p.suffix.lower() in (".gif", ".png", ".jpg") and not p.name.startswith("_") and not p.name.startswith("avatar")])
@@ -921,6 +950,9 @@ def upload_showcase_dir(
     sync_playwright = _ensure_playwright()
     prof = resolve_profile_dir(profile_dir)
 
+    signature = _upload_signature(files, mode, blank_title, custom_title, out_dir=out_dir)
+    pending = out_dir / "upload_pending.json"
+    record_path = out_dir / "uploaded_items.json"
     uploaded: List[Dict[str, str]] = []
     run_mode_label = "静默无头" if use_headless else "前台窗口"
     print(f"[自动上传({run_mode_label})] 模式={mode}, 待传文件 {len(files)} 个: {[f.name for f in files]}", flush=True)
@@ -929,7 +961,28 @@ def upload_showcase_dir(
         context = _launch_persistent_edge(p, prof, headless=use_headless, proxy=proxy)
         try:
             page = context.pages[0] if context.pages else context.new_page()
+            account = _get_steam_login_cookie_id(context)
+            prior = pending if pending.exists() else record_path
+            if prior.exists() and (prior == pending or resume):
+                record = json.loads(prior.read_text(encoding="utf-8"))
+                if not record.get("items"):
+                    # Failure before the first successful upload leaves nothing to reuse.
+                    pass
+                elif record.get("signature") == signature and account and record.get("account") == account:
+                    uploaded = record["items"]
+                    if len(uploaded) > len(files) or any(
+                        item.get("file") != files[i].name or not item.get("id") for i, item in enumerate(uploaded)
+                    ):
+                        raise ValueError("上传记录与切片不一致")
+                    print(f"[续传] 已完成 {len(uploaded)}/{len(files)}", flush=True)
+                else:
+                    raise ValueError("账号或切片已改变，请用原账号和原文件续传，或使用新输出目录。")
+            record = {"mode": mode, "signature": signature, "account": account, "items": uploaded}
+            _save_upload_record(pending, record)
+            (out_dir / "equipped_result.json").unlink(missing_ok=True)
             for idx, gif_path in enumerate(files, 1):
+                if idx <= len(uploaded):
+                    continue
                 print(f"\n[{idx}/{len(files)}] 正在上传 {gif_path.name}...", flush=True)
                 try:
                     res = _upload_single_file(
@@ -944,16 +997,15 @@ def upload_showcase_dir(
                     _capture_error_screenshot(page, out_dir, "upload_error.png")
                     raise
                 uploaded.append(res)
+                if not record["account"]:
+                    record["account"] = _get_steam_login_cookie_id(context)
+                _save_upload_record(pending, record)
+            pending.replace(record_path)
 
             ident = _extract_steam_identity(page)
             if ident.get("account_name") or ident.get("profile_url"):
                 _save_session_meta(prof, {"logged_in": True, **ident})
 
-            record_path = out_dir / "uploaded_items.json"
-            record_path.write_text(
-                json.dumps({"mode": mode, "items": uploaded}, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
             print(f"\n全部 {len(uploaded)} 个文件已上传成功！记录已保存到: {record_path}", flush=True)
 
             if auto_equip:

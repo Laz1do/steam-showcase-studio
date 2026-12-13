@@ -58,7 +58,10 @@ from core.effects import (
     discover_user_effects,
     resolve_user_effects_dir,
 )
-from core.gif_encoder import EncodeResult, encode_steam_gif, inspect_gif_binary, patch_gif_file
+from core.gif_encoder import (
+    EncodeResult, encode_steam_gif, gif_delays, inspect_gif_binary, patch_gif_file, shared_timeline,
+)
+from core.vinyl import cmd_vinyl
 from core.media import (
     VIDEO_EXTS,
     apply_loop_mode,
@@ -117,6 +120,8 @@ def _encode_single_slice(
     exact_loop_seconds: Optional[float],
     args: argparse.Namespace,
     locked_fps: Optional[float] = None,
+    delays=None,
+    strict_lock=False,
 ) -> EncodeResult:
     target_bytes = int(args.target_mb * 1024 * 1024)
     # For non-workshop/non-guide static exports, save lossless 24-bit PNG (fallback JPG if > target_mb)
@@ -158,7 +163,9 @@ def _encode_single_slice(
         exact_loop_seconds=exact_loop_seconds,
         patch_tail=not args.no_patch,
         workshop_height_pad=spec.workshop_height_pad if not args.no_workshop_pad else 0,
-        motion_adaptive=args.motion_adaptive,
+        motion_adaptive=args.motion_adaptive and delays is None,
+        source_delays=delays,
+        strict_lock=strict_lock,
         motion_threshold=args.motion_threshold,
         locked_fps=locked_fps,
     )
@@ -173,82 +180,60 @@ def _encode_showcase_slices(
     exact_loop_seconds: Optional[float],
     args: argparse.Namespace,
 ) -> List[EncodeResult]:
-    """Slice frames and encode all pieces (parallel multi-slice + optional cross-slice FPS lock)."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    sliced = slice_frames_for_showcase(frames, spec)
-    n_slices = len(spec.slices)
-    results_map: Dict[int, EncodeResult] = {}
+    return _encode_panels([(out_dir, frames)], spec, is_static_export, target_fps, exact_loop_seconds, args)
 
-    if n_slices == 1:
-        s0 = spec.slices[0]
-        results_map[0] = _encode_single_slice(
-            s0.name, sliced[s0.name], out_dir, spec, is_static_export, target_fps, exact_loop_seconds, args
-        )
-    elif (not is_static_export) and (not args.no_lock_fps):
-        # Encode the widest/primary slice first to discover its optimal FPS,
-        # then encode all secondary slices concurrently locked to that exact FPS!
-        main_idx = max(range(n_slices), key=lambda i: spec.slices[i].width)
-        s_main = spec.slices[main_idx]
-        main_res = _encode_single_slice(
-            s_main.name, sliced[s_main.name], out_dir, spec, is_static_export, target_fps, exact_loop_seconds, args
-        )
-        results_map[main_idx] = main_res
-        lock_fps = main_res.fps if main_res.fps > 0 else target_fps
-        rest_indices = [i for i in range(n_slices) if i != main_idx]
-        if len(rest_indices) == 1:
-            idx = rest_indices[0]
-            s_cur = spec.slices[idx]
-            results_map[idx] = _encode_single_slice(
-                s_cur.name,
-                sliced[s_cur.name],
-                out_dir,
-                spec,
-                is_static_export,
-                target_fps,
-                exact_loop_seconds,
-                args,
-                locked_fps=lock_fps,
-            )
+
+def _encode_panels(rows, spec, is_static_export, target_fps, exact_loop_seconds, args):
+    tasks = []
+    for folder, row in rows:
+        folder.mkdir(parents=True, exist_ok=True)
+        sliced = slice_frames_for_showcase(row, spec)
+        tasks.extend((folder, part.name, sliced[part.name]) for part in spec.slices)
+
+    sync = len(tasks) > 1 and not is_static_export and not args.no_lock_fps
+    delays = None
+    if sync:
+        seconds = exact_loop_seconds or len(tasks[0][2]) / target_fps
+        exact_loop_seconds = seconds
+        # GIF decoders clamp delays under 2 cs. Thin high-FPS sources once before scoring.
+        limit = max(2, round(seconds * 100) // 2)
+        if len(tasks[0][2]) > limit:
+            tasks = [(folder, name, [images[k * len(images) // limit] for k in range(limit)])
+                     for folder, name, images in tasks]
+        if args.motion_adaptive:
+            keep, delays = shared_timeline([t[2] for t in tasks], target_fps, seconds, args.motion_threshold)
+            tasks = [(folder, name, [images[i] for i in keep]) for folder, name, images in tasks]
+        target_fps = len(tasks[0][2]) / seconds
+
+    def encode(index, lock=None, strict=False):
+        folder, name, images = tasks[index]
+        return _encode_single_slice(name, images, folder, spec, is_static_export, target_fps,
+                                    exact_loop_seconds, args, lock, delays, strict)
+
+    with ThreadPoolExecutor(max_workers=min(4, len(tasks))) as pool:
+        if sync:
+            main = max(range(len(tasks)), key=lambda i: tasks[i][2][0].width)
+            first = encode(main)
+            lock = first.frame_count / seconds
+            results = list(pool.map(lambda i: first if i == main else encode(i, lock), range(len(tasks))))
+            # A busier secondary panel can require a lower rate. Re-sample from
+            # original indices at the common count, never from compressed GIFs.
+            count = min(r.frame_count for r in results)
+            while True:
+                retry = [i for i, r in enumerate(results) if r.frame_count != count]
+                for i, result in zip(retry, pool.map(lambda i: encode(i, count / seconds, True), retry)):
+                    results[i] = result
+                if all(r.size_bytes <= r.target_bytes for r in results) or count <= 2 or count / seconds <= 5:
+                    break
+                count = max(2, count // 2)
+            timeline = gif_delays(results[0].path)
+            expected_cs = max(count * 2, round(seconds * 100))
+            if len(timeline) != count or sum(timeline) != expected_cs or any(
+                gif_delays(r.path) != timeline for r in results[1:]
+            ):
+                raise ValueError("导出失败：切片时间轴不一致，请降低帧率。")
         else:
-            with ThreadPoolExecutor(max_workers=min(4, len(rest_indices))) as pool:
-                futs = {
-                    idx: pool.submit(
-                        _encode_single_slice,
-                        spec.slices[idx].name,
-                        sliced[spec.slices[idx].name],
-                        out_dir,
-                        spec,
-                        is_static_export,
-                        target_fps,
-                        exact_loop_seconds,
-                        args,
-                        lock_fps,
-                    )
-                    for idx in rest_indices
-                }
-                for idx, fut in futs.items():
-                    results_map[idx] = fut.result()
-    else:
-        with ThreadPoolExecutor(max_workers=min(4, n_slices)) as pool:
-            futs = {
-                idx: pool.submit(
-                    _encode_single_slice,
-                    s.name,
-                    sliced[s.name],
-                    out_dir,
-                    spec,
-                    is_static_export,
-                    target_fps,
-                    exact_loop_seconds,
-                    args,
-                    None,
-                )
-                for idx, s in enumerate(spec.slices)
-            }
-            for idx, fut in futs.items():
-                results_map[idx] = fut.result()
-
-    results = [results_map[i] for i in range(n_slices)]
+            results = list(pool.map(encode, range(len(tasks))))
     for res in results:
         if res.fps == 0.0 and res.frame_count == 1:
             print(f"  -> {res.path.name}: {res.width}x{res.height}, 静态 {res.dither}, {res.size_mb:.2f} MB [OK]")
@@ -269,6 +254,12 @@ def cmd_build(args: argparse.Namespace) -> int:
     out_dir = Path(args.output).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     cache_dir = out_dir / "_cache"
+
+    if args.draft:
+        args.fps = min(args.fps or 6, 6)
+        args.duration = min(args.duration or 3, 3)
+        args.max_frames = min(args.max_frames, 18)
+        args.with_avatar = args.upload = args.auto_equip = False
 
     spec = get_spec(
         args.mode,
@@ -347,7 +338,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         # Copy background into output folder for preview.html
         bg_ext = bg_clip.source_path.suffix.lower()
         bg_copy = out_dir / f"_preview_bg{bg_ext}"
-        if bg_clip.source_path.resolve() != bg_copy.resolve():
+        if not args.draft and bg_clip.source_path.resolve() != bg_copy.resolve():
             shutil.copy2(bg_clip.source_path, bg_copy)
         bg_preview_rel = bg_copy.name
         bg_is_video = bg_ext in VIDEO_EXTS
@@ -375,6 +366,10 @@ def cmd_build(args: argparse.Namespace) -> int:
             bg_dy=args.bg_dy,
             bg_height_px=norm_bg0.height,
         )
+        if args.draft:
+            profile = norm_bg0.convert("RGB")
+            profile.thumbnail((960, 720), Image.Resampling.LANCZOS)
+            profile.save(out_dir / "profile.webp", quality=80)
         if auto_bg_meta:
             hdr_h = bg_calibration["header_height"]
             hdr_d = bg_calibration["header_delta"]
@@ -447,7 +442,7 @@ def cmd_build(args: argparse.Namespace) -> int:
                 start=fg_start,
                 duration=fg_dur,
                 fps=args.fps,
-                max_width=max(spec.canvas_width * 2, 1280),
+                max_width=512 if args.draft else max(spec.canvas_width * 2, 1280),
                 max_frames=decode_max_frames,
                 proxy=args.proxy,
             )
@@ -520,7 +515,7 @@ def cmd_build(args: argparse.Namespace) -> int:
             start=eff_start,
             duration=eff_duration,
             fps=args.fps,
-            max_width=max(spec.canvas_width * 2, 1280),
+            max_width=512 if args.draft else max(spec.canvas_width * 2, 1280),
             max_frames=decode_max_frames,
             proxy=args.proxy,
         )
@@ -574,7 +569,7 @@ def cmd_build(args: argparse.Namespace) -> int:
             fg_clip = load_media(
                 args.fg,
                 cache_dir=cache_dir,
-                max_width=max(spec.canvas_width * 2, 1280),
+                max_width=512 if args.draft else max(spec.canvas_width * 2, 1280),
                 max_frames=args.max_frames,
                 proxy=args.proxy,
             )
@@ -611,6 +606,10 @@ def cmd_build(args: argparse.Namespace) -> int:
     # Step 3: Procedural & Custom Effects + Text / Watermark
     # ------------------------------------------------------------------
     cw, ch = frames[0].size
+    if args.draft:
+        for frame in frames:
+            frame.thumbnail((400, 480), Image.Resampling.LANCZOS)
+        cw, ch = frames[0].size
     if effect_names or custom_effects:
         print(f"[3/5] 应用动态特效: builtin={effect_names}, custom={custom_effects}")
         ctx = EffectContext(
@@ -653,6 +652,23 @@ def cmd_build(args: argparse.Namespace) -> int:
     if exact_loop_seconds is None and (len(spec.slices) > 1 or wf_rows > 1) and len(frames) > 1:
         exact_loop_seconds = len(frames) / max(0.1, target_fps)
 
+    if args.draft:
+        # Local proxy only. No external side effects, including upload and equip.
+        frames = frames[:18]
+        gaps = [[100 * (part.x + part.width) / spec.canvas_width, 100 * spec.gap / spec.canvas_width]
+                for part in spec.slices[:-1]]
+        frames[0].save(out_dir / "draft.webp", save_all=True, append_images=frames[1:],
+                       duration=round(1000 / max(target_fps, 1)), loop=0, quality=88)
+        manifest = {"mode": spec.key, "draft": True, "gaps": gaps,
+                    "files": [{"name": "draft.webp", "width": frames[0].width, "height": frames[0].height}]}
+        if args.bg:
+            manifest["profile"] = "profile.webp"
+        (out_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir, ignore_errors=True)
+        args._json_data = manifest
+        return 0
+
     if wf_rows > 1:
         if ch <= wf_gap * (wf_rows - 1) + wf_rows * 24:
             raise ValueError(
@@ -665,15 +681,19 @@ def cmd_build(args: argparse.Namespace) -> int:
         )
         all_results: List[EncodeResult] = []
         row_summaries: List[dict] = []
+        rows = []
         for r_idx in range(wf_rows):
             y0 = r_idx * (row_h + wf_gap)
             row_frames = [f.crop((0, y0, cw, y0 + row_h)) for f in frames]
             subdir = f"row_{r_idx + 1}"
             row_dir = out_dir / subdir
             print(f"  [第 {r_idx + 1}/{wf_rows} 排 -> {subdir}/] Y={y0}..{y0 + row_h}")
-            row_res = _encode_showcase_slices(
-                row_frames, spec, row_dir, is_static_export, target_fps, exact_loop_seconds, args
-            )
+            rows.append((row_dir, row_frames))
+        encoded = _encode_panels(rows, spec, is_static_export, target_fps, exact_loop_seconds, args)
+        for r_idx, (row_dir, _) in enumerate(rows):
+            subdir = row_dir.name
+            pieces = len(spec.slices)
+            row_res = encoded[r_idx * pieces:(r_idx + 1) * pieces]
             generate_preview_html(
                 out_dir=row_dir,
                 spec=spec,
@@ -843,6 +863,7 @@ def cmd_upload(args: argparse.Namespace) -> int:
         open_showcase_editor=not args.no_editor and not args.auto_equip,
         keep_open_sec=0 if args.auto_equip else args.keep_open,
         headless=True if args.headless else None,
+        resume=args.resume,
         auto_equip=args.auto_equip,
         equip_slot=args.equip_slot,
         proxy=args.proxy,
@@ -1073,6 +1094,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"steam-showcase-studio {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
+    v = sub.add_parser("vinyl", parents=[common], help="旋转黑胶唱片 GIF + 播放器文案")
+    v.add_argument("-i", "--input", required=True)
+    v.add_argument("-o", "--output", required=True)
+    v.add_argument("--size", type=int, default=300)
+    v.add_argument("--duration", type=float, default=6)
+    v.add_argument("--fps", type=float, default=20)
+    v.add_argument("--start", type=float, default=0)
+    v.add_argument("--reverse", action="store_true")
+    for key in ("title", "artist", "lyrics", "length"):
+        v.add_argument("--" + key, default="")
+    v.set_defaults(func=cmd_vinyl)
+
     # build
     b = sub.add_parser("build", parents=[common], help="制作 Steam 动态展柜（切图/融合/特效/压制<5MB/修补/预览）")
     b.add_argument("-m", "--mode", choices=["featured", "artwork", "screenshot", "workshop", "guide"], default="featured",
@@ -1164,6 +1197,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--profile-name", default="Steam Player", help="预览页中显示的昵称")
 
     # Encoding & patching
+    b.add_argument("--draft", action="store_true", help=argparse.SUPPRESS)
     b.add_argument("--target-mb", type=float, default=DEFAULT_TARGET_MB, help="单文件目标上限 MB（默认 4.90 <= 5.0）")
     b.add_argument("--max-colors", type=int, default=256, help="最大调色盘色数 24~256")
     b.add_argument("--motion-adaptive", action="store_true",
@@ -1216,6 +1250,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="覆盖 manifest.json 中的展柜类型")
     up.add_argument("--upload-title", default=None, help="自定义作品标题（默认空白隐藏标题）")
     up.add_argument("--keep-title", action="store_true", help="不使用空白标题脚本")
+    up.add_argument("--resume", action="store_true", help="按上传账号和文件哈希恢复已上传记录")
     up.add_argument("--no-editor", action="store_true", help="上传完后不自动打开 Steam 展柜编辑页")
     up.add_argument("--keep-open", type=int, default=180, help="上传完后浏览器窗口保持打开秒数（默认 180）")
     up.add_argument("--headless", action="store_true", help="强制静默无头模式上传（需已保存登录态）")

@@ -5,6 +5,8 @@
   <code>v1.0.5</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
+> **`main` 分支最新更新（未打包进 v1.0.5）** · [查看新增功能](#local-updates) · [版本更新记录](./CHANGELOG.md#unreleased)
+
 > 一站式 **Steam 个人资料动态 / 静态展柜定制工具**（支持 4 国语言极简本地网页工作台、Windows 免安装单文件 `.exe`、`pipx` / Scoop 一键安装，以及零 F12 自动上传装柜）。
 
 将本地视频、GIF 或静态图片一键制作成符合 Steam 规范的高清动态 / 静态展柜：支持实时切片参考线与前景/焦点拖动、**视频轻微稳像锁背景**、运动自适应变帧延迟（`≤ 5 MB` 内更高动作流畅度）、GIF 十六进制尾字节修补（`0x3B → 0x21`）、**AI 动漫抠图 + 发丝/手臂残底净化 + 破框 3D 景深视差 + 边缘环境光融合**、文件夹批量处理，以及免 F12 浏览器全自动上传装柜。
@@ -41,7 +43,7 @@
 ### 2. 专业媒体解码、并行编码 & 无缝循环引擎
 - **手机竖屏 / 4K / HDR / 动图全格式无坑解码**：自动识别竖屏视频旋转元数据（`90° / 270°`）、4K 视频解码期直接缩放到 2× 目标宽、HDR 10-bit BT.2020 自动 Tone Mapping 转 sRGB，以及动态 `.webp` / `.apng` 多帧解码。
 - **无缝循环、视频轻微稳像与黄金片段查找**：支持 `--loop-mode crossfade|pingpong`、`--auto-loop`（低分辨率全片扫描自动锁定首尾帧差最小的黄金循环区间），以及 `--stabilize`（FFT 相位相关轻微稳像锁死背景，显著减少抖动画面 GIF 体积 30%–50%）。
-- **多切片并行编码 + 跨片统一帧率锁 + 运动自适应变帧**：主切片先压制并锁定同帧率，其余切片多线程并行压制（3–4× 提速且接缝绝不掉帧错拍），配合 `--motion-adaptive` 与 `0x3B → 0x21` 修补。
+- **多切片同步**。双联、多格和瀑布流 GIF 默认共用时间轴。开启 `--motion-adaptive` 后，任一切片中的运动都参与选帧，导出时逐帧核对延迟和总时长。需要独立编码时使用 `--no-lock-fps`。
 - **11 种内置无缝动效 + 热加载自定义特效目录**：把自定义 `.py` 特效插件放入 `~/.steam-showcase/effects/`，工作台自动 AST 安全发现并渲染进动效网格。
 
 ### 3. 抠图、点数商店直解 & 代理 / 上传前预检
@@ -55,6 +57,39 @@
 - **本地安全边界**：严格 `127.0.0.1` + `Host`/`Origin` + 单次随机 `X-Studio-Token` + 路径白名单；另附 [CHANGELOG.md](./CHANGELOG.md)、[CONTRIBUTING.md](./CONTRIBUTING.md) 与 [SECURITY.md](./SECURITY.md)。
 
 ---
+
+<a id="local-updates"></a>
+
+## 最新源码新增功能（Unreleased）
+
+以下功能已合并至 `main` 分支源码，安装依赖后运行 `python -B scripts/studio.py` 即可体验（尚未包含在 `v1.0.5` 单文件安装包中）。
+
+### 全图黑胶唱片
+
+选择「黑胶唱片」，导入图片、动图或视频。素材会从中心裁成圆形，铺满整个盘面。圆心不留孔，盘外透明。把人物或图案放在素材中央，可以避免主体被圆形边缘裁掉。
+
+1. 选择尺寸（150、300 或 450 px）、每圈秒数、帧率和旋转方向。默认 300 px、6 秒一圈、20 FPS。
+2. 按需填写歌曲名、歌手、时长和歌词，可点「复制播放器文案」。
+3. 点「生成黑胶 GIF」。打开 `preview.html` 检查效果，使用 `record.gif` 和 `player.txt` 制作「收藏的指南」。此模式只在本地导出。
+
+```bash
+python -B scripts/steam_showcase.py vinyl -i cover.png -o out_record --title "Blue" --artist "Studio"
+```
+
+### 裁剪与效果预览
+
+导入视频或动图，拖动「入点 / 出点」选择片段。点「预览成品」并排查看原片和合成效果。勾选「自动更新」后，停止调参时会重新生成预览。「模拟主页」用于检查背景和切片间隙。预览最多 3 秒、6 FPS、18 帧，不会上传。
+
+### 批量制作与任务恢复
+
+「批量本地制作」按当前设置逐个处理所选文件，每个任务单独保存。「任务与历史」可查看进度、取消任务、重试失败任务或打开成品。重启后最多恢复 30 条记录，需保留原输出目录和 `manifest.json`。
+
+| 遇到的情况 | 工作台操作 | 命令行示例 |
+| --- | --- | --- |
+| 上传中断，部分切片已成功 | 使用原账号和原文件，点「继续上传」 | `python -B scripts/steam_showcase.py upload out_artwork --resume` |
+| 所有切片已上传，装柜失败 | 点「仅重试装柜」，复用已有作品 ID | `python -B scripts/steam_showcase.py equip out_artwork` |
+
+将 `out_artwork` 替换为原输出目录。以上两条恢复命令会连接 Steam；更多细节见 [版本更新记录](./CHANGELOG.md#unreleased)。
 
 ## 快速开始
 
