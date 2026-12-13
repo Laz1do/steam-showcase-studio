@@ -110,12 +110,12 @@ Replace `out_artwork` with the original output directory. Both recovery commands
 ## Quick Start
 
 ### Option A: Windows Standalone Executable / Scoop (No Python Needed)
-Download your preferred single-file `.exe` from [**GitHub Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) (bundles Python & FFmpeg; double-click to open `http://127.0.0.1:18765/`), or install via Scoop using [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json):
+Download your preferred single-file `.exe` from [**GitHub Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) (double-click to open `http://127.0.0.1:18765/`), or install via Scoop using [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json):
 
 | Edition | File | Notes |
 | :--- | :--- | :--- |
-| **Full** | `SteamShowcaseStudio-win64.exe` | Bundles ONNX Runtime for **AI Anime Cutout** and **2× AI Super-Resolution** (models download on demand). |
-| **Lite (No AI)** | `SteamShowcaseStudio-win64-lite.exe` | **Excludes ONNX Runtime for a smaller download & faster startup**; keeps all 5 showcases, Vinyl (4 finishes + auto-equip), QR sign-in, auto-upload/equip, Points Shop Try-On, Auto-Dark/Alpha fusion, offline 2× Fast Sharpen, interpolation, color grading, and GIF dither. |
+| **Lite (On-Demand · Recommended)** | `SteamShowcaseStudio-win64-lite.exe` | **< 40 MB (well under 100 MB)**; downloads FFmpeg, Playwright upload driver, ONNX Runtime, and AI models on demand right inside the app's **Components** modal with mirror acceleration, SHA256 verification, and instant hot-loading. |
+| **Full (Offline All-in-One)** | `SteamShowcaseStudio-win64.exe` | **~122 MB**; pre-bundles FFmpeg, Playwright, and ONNX Runtime out of the box (AI models still download on demand). |
 
 ### Option B: Run from Source or `pip` / `pipx` (Python 3.10+)
 ```bash

@@ -1085,19 +1085,28 @@ def cmd_patch(args: argparse.Namespace) -> int:
 
 def cmd_info(args: argparse.Namespace) -> int:
     from core.ai_cutout import find_existing_model, is_onnxruntime_available
+    from core.runtime_manager import (
+        ensure_runtime_paths,
+        get_all_components_status,
+        is_playwright_available,
+    )
 
+    ensure_runtime_paths()
     ai_rt = is_onnxruntime_available()
+    pw_ok = is_playwright_available()
     model_p = find_existing_model()
     sr_model_p = find_existing_sr_model()
     env_info: Dict[str, Any] = {
         "version": __version__,
         "edition": "full" if ai_rt else "lite",
         "ai_runtime": ai_rt,
+        "playwright": pw_ok,
         "python": sys.version.split()[0],
         "ffmpeg": None,
         "gifsicle": find_gifsicle(),
         "ai_model": str(model_p) if model_p else None,
         "sr_model": str(sr_model_p) if sr_model_p else None,
+        "components": get_all_components_status(),
         "effects_dir": str(resolve_user_effects_dir()),
         "user_effects": discover_user_effects(),
     }
@@ -1148,6 +1157,10 @@ def _classify_error(exc: BaseException) -> Tuple[str, str]:
     msg = str(exc)
     if "[NEED_USER_CONFIRM]" in msg:
         return "NEED_USER_CONFIRM", msg
+    if "[FFMPEG_MISSING]" in msg:
+        return "FFMPEG_MISSING", msg
+    if "[PLAYWRIGHT_MISSING]" in msg:
+        return "PLAYWRIGHT_MISSING", msg
     if "[AI_RUNTIME_UNAVAILABLE]" in msg:
         return "AI_RUNTIME_UNAVAILABLE", msg
     if "[MODEL_NOT_DOWNLOADED]" in msg or "[SR_MODEL_NOT_DOWNLOADED]" in msg:
@@ -1161,6 +1174,34 @@ def _classify_error(exc: BaseException) -> Tuple[str, str]:
     if isinstance(exc, TimeoutError):
         return "TIMEOUT", msg
     return "RUNTIME_ERROR", msg
+
+
+def cmd_components(args: argparse.Namespace) -> int:
+    from core.runtime_manager import get_all_components_status
+
+    items = get_all_components_status()
+    args._json_data = {"components": items}
+    if not args.json:
+        print(json.dumps(items, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_install_component(args: argparse.Namespace) -> int:
+    from core.runtime_manager import install_component
+
+    def _cb(pct: int, msg: str) -> None:
+        print(f"[{pct:3d}%] {msg}", flush=True)
+
+    status = install_component(
+        args.component,
+        mirror=args.mirror,
+        proxy=args.proxy,
+        progress_cb=_cb,
+    )
+    args._json_data = status
+    if not args.json:
+        print(json.dumps(status, ensure_ascii=False, indent=2))
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1441,6 +1482,15 @@ def build_parser() -> argparse.ArgumentParser:
     # list-effects
     le = sub.add_parser("list-effects", parents=[common], help="列出所有内置动态特效与用户热加载插件")
     le.set_defaults(func=cmd_list_effects)
+
+    # components / install-component
+    cp = sub.add_parser("components", parents=[common], help="查看 FFmpeg / Playwright / ONNX Runtime / AI 模型组件状态")
+    cp.set_defaults(func=cmd_components)
+
+    ic = sub.add_parser("install-component", parents=[common], help="在软件内按需下载并热加载运行组件（支持国内镜像加速 + SHA256 校验）")
+    ic.add_argument("component", choices=["ffmpeg", "playwright", "onnxruntime", "ai_cutout", "ai_upscale"], help="待下载组件 ID")
+    ic.add_argument("--mirror", choices=["auto", "aliyun", "tsinghua", "pypi"], default="auto", help="PyPI 镜像源（默认 auto: 阿里云 -> 清华 -> 官方）")
+    ic.set_defaults(func=cmd_install_component)
 
     return p
 

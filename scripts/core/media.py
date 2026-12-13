@@ -86,7 +86,15 @@ class MediaClip:
 
 
 def find_ffmpeg() -> str:
-    """Locate ffmpeg executable from PATH or bundled imageio-ffmpeg."""
+    """Locate ffmpeg executable from app/shared bin/, PATH, or bundled imageio-ffmpeg."""
+    try:
+        from .runtime_manager import find_downloaded_ffmpeg
+
+        dl = find_downloaded_ffmpeg()
+        if dl is not None:
+            return str(dl)
+    except Exception:
+        pass
     on_path = shutil.which("ffmpeg")
     if on_path:
         return on_path
@@ -99,7 +107,7 @@ def find_ffmpeg() -> str:
     except Exception:
         pass
     raise RuntimeError(
-        "未找到 FFmpeg。请运行 `python -m pip install imageio-ffmpeg` 或安装系统 FFmpeg 并加入 PATH。"
+        "[FFMPEG_MISSING] 未检测到 FFmpeg 视频与 GIF 引擎。请在工作台右上角「组件」中一键下载 FFmpeg，或运行 `steam-showcase install-component ffmpeg`。"
     )
 
 

@@ -256,8 +256,8 @@ def upscale_image_ai(
 
     if not is_onnxruntime_available():
         raise RuntimeError(
-            "[AI_RUNTIME_UNAVAILABLE] 当前版本不含 AI 模型推理引擎（Lite 轻量版或未安装 onnxruntime），无法运行 AI 动漫超分。"
-            "可改用零下载的离线 `--upscale fast`（2× 快速锐化），或下载完整版 SteamShowcaseStudio-win64.exe。"
+            "[AI_RUNTIME_UNAVAILABLE] 当前尚未安装 AI 模型推理引擎（ONNX Runtime ~16 MB），无法运行 AI 动漫超分。"
+            "请在工作台右上角「组件」中一键下载 ONNX Runtime，或改用零下载的离线 `--upscale fast`（2× 快速锐化）。"
         )
     resolved = ensure_sr_model(model_path=model_path, allow_download=allow_download, mirror=mirror, proxy=proxy)
     sess = _get_sr_session(resolved)
@@ -300,8 +300,8 @@ def upscale_frames(
     if m == "ai":
         if not is_onnxruntime_available():
             raise RuntimeError(
-                "[AI_RUNTIME_UNAVAILABLE] 当前版本不含 AI 模型推理引擎（Lite 轻量版或未安装 onnxruntime），无法运行 AI 动漫超分。"
-                "可改用零下载的离线 `--upscale fast`（2× 快速锐化），或下载完整版 SteamShowcaseStudio-win64.exe。"
+                "[AI_RUNTIME_UNAVAILABLE] 当前尚未安装 AI 模型推理引擎（ONNX Runtime ~16 MB），无法运行 AI 动漫超分。"
+                "请在工作台右上角「组件」中一键下载 ONNX Runtime，或改用零下载的离线 `--upscale fast`（2× 快速锐化）。"
             )
         ensure_sr_model(allow_download=allow_download, mirror=mirror, proxy=proxy)
 

@@ -25,6 +25,13 @@ if str(SCRIPT_DIR) not in sys.path:
 
 
 def main() -> int:
+    try:
+        from core.runtime_manager import ensure_runtime_paths
+
+        ensure_runtime_paths()
+    except Exception:
+        pass
+
     if len(sys.argv) >= 2 and sys.argv[1] == "--internal-cli":
         import steam_showcase
 

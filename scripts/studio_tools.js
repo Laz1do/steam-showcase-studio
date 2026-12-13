@@ -55,8 +55,36 @@ const labels = {
   shop_empty:['未找到匹配的背景，换个游戏名或英文关键词试试','No matching backgrounds found. Try another game or keyword.','一致する背景が見つかりません。別キーワードをお試しください。','Ничего не найдено. Попробуйте другой запрос.'],
   shop_pts:['点数','pts','pt','очк.'],
   shop_trying:['正在试穿','Trying on','試着中','Примерка'],
-  lite_no_ai:['当前为无 AI 轻量版（Lite），不含 AI 抠图/超分引擎；可用暗底去黑或 2× 快速锐化，或前往 GitHub 下载完整版','Lite build does not include the AI runtime. Use Auto-Dark / 2× Fast Sharpen, or download the Full build on GitHub.','軽量版（Lite）は AI エンジン非搭載です。暗底除去や 2× 高速シャープを使うか、GitHub の完全版をご利用ください。','Облегчённая сборка (Lite) без ИИ-движка. Используйте Auto-Dark / 2× быстрый апскейл или скачайте полную версию с GitHub.'],
-  lite_badge:['Lite 无 AI 版','Lite (No AI)','Lite 軽量版','Lite (без ИИ)'],
+  lite_no_ai:['尚未安装 AI 推理引擎（ONNX Runtime ~16 MB），点击「组件」即可在软件内一键下载解锁，或先用暗底去黑 / 2× 快速锐化','AI runtime (ONNX Runtime ~16 MB) is not installed yet. Click Components to download it inside the app, or use Auto-Dark / 2× Fast Sharpen.','AI エンジン（ONNX Runtime 約 16 MB）が未導入です。「コンポーネント」からアプリ内で直接ダウンロードするか、暗底除去／2× 高速シャープをご利用ください。','ИИ-движок (ONNX Runtime ~16 МБ) ещё не установлен. Скачайте его во вкладке «Компоненты» внутри приложения или используйте Auto-Dark / 2× быстрый апскейл.'],
+  lite_badge:['需下载引擎','Download runtime','要エンジン導入','Нужен движок'],
+  btn_components:['组件','Components','コンポーネント','Компоненты'],
+  comp_title:['组件下载中心','Component Manager','コンポーネント管理','Менеджер компонентов'],
+  comp_hint:['轻量版按需下载所需引擎与模型，支持国内镜像加速与 SHA256 校验，下载后本地持久缓存','Download required engines and AI models on demand inside the app with mirror acceleration & SHA256 verification.','必要なエンジンや AI モデルをアプリ内でオンデマンド取得（ミラー高速化・SHA256 検証・ローカル保存）。','Скачивайте нужные движки и ИИ-модели прямо внутри приложения с проверкой SHA256 и локальным кэшем.'],
+  comp_mirror:['下载源','Mirror','ミラー','Зеркало'],
+  mirror_auto:['自动加速（阿里云 → 清华 → 官方）','Auto (Aliyun → Tsinghua → PyPI)','自動（Aliyun → Tsinghua → PyPI）','Авто (Aliyun → Tsinghua → PyPI)'],
+  mirror_aliyun:['阿里云镜像（国内推荐）','Aliyun Mirror','Aliyun ミラー','Зеркало Aliyun'],
+  mirror_tsinghua:['清华 TUNA 镜像','Tsinghua TUNA','Tsinghua TUNA','Tsinghua TUNA'],
+  mirror_pypi:['官方 PyPI','Official PyPI','公式 PyPI','Официальный PyPI'],
+  comp_refresh:['刷新状态','Refresh','再読込','Обновить'],
+  comp_ffmpeg_name:['FFmpeg 视频与 GIF 引擎','FFmpeg Video & GIF Engine','FFmpeg 動画・GIF エンジン','FFmpeg (видео и GIF)'],
+  comp_ffmpeg_desc:['用于解码 MP4/WebM 视频与高画质压缩输出 GIF（检测到系统已有 FFmpeg 时自动复用）','Decodes videos and encodes optimized Steam GIFs (reuses system FFmpeg automatically if present).','動画デコードと高画質 GIF 生成に必須（システム導入済みなら自動利用）。','Декодирование видео и сжатие GIF для Steam (если FFmpeg есть в системе, загрузка не нужна).'],
+  comp_playwright_name:['Steam 自动上传与装柜驱动','Steam Auto-Upload Driver (Playwright)','Steam 自動アップロード駆動','Драйвер автозагрузки Steam'],
+  comp_playwright_desc:['驱动本机 Edge 实现 Steam 扫码登录后自动免 F12 上传与装进主页槽位（仅本地生成无需下载）','Drives local Edge for Steam QR login, zero-F12 upload, and auto-equip (optional for local-only export).','ローカル Edge 経由での Steam ログイン・自動アップロード・自動配置に必要。','Управление Edge для входа по QR, автозагрузки без F12 и установки в витрину.'],
+  comp_onnxruntime_name:['AI 推理引擎（ONNX Runtime）','AI Runtime (ONNX Runtime)','AI 推論エンジン (ONNX Runtime)','ИИ-движок (ONNX Runtime)'],
+  comp_onnxruntime_desc:['下载后即可在轻量版中直接解锁「AI 动漫抠图」与「2× AI 动漫超分」，无需重装完整版','Unlocks AI Anime Cutout and 2× AI Super-Resolution directly inside the Lite build without restarting.','軽量版でも AI アニメ切り抜き・2× AI 超解像をその場で有効化できます。','Открывает ИИ-вырезку и 2× ИИ-апскейл прямо в Lite-версии без перезапуска.'],
+  comp_ai_cutout_name:['AI 动漫抠图模型（isnet-anime）','AI Anime Cutout Model (isnet-anime)','AI アニメ切り抜きモデル','Модель ИИ-вырезки (isnet-anime)'],
+  comp_ai_cutout_desc:['高精度识别二次元角色与发丝轮廓并去除背景（如未装 AI 引擎会自动一并安装）','High-precision anime character matting model (auto-installs ONNX Runtime if missing).','アニメキャラ・髪を高精度に背景透過（未導入時は AI エンジンも自動導入）。','Точная вырезка аниме-персонажей и волос (при необходимости установит ONNX Runtime).'],
+  comp_ai_upscale_name:['2× AI 动漫超分模型（RealESR-AnimeVideo-v3）','2× AI Super-Res Model (RealESR-AnimeVideo-v3)','2× AI アニメ超解像モデル','Модель 2× ИИ-апскейла'],
+  comp_ai_upscale_desc:['仅 2.4 MB，低清素材一键 2× 锐利放大去锯齿（如未装 AI 引擎会自动一并安装）','Only 2.4 MB — rescues blurry/low-res clips with crisp 2× anime lines.','わずか 2.4 MB で低解像度素材をクッキリ 2× 高画質化。','Всего 2.4 МБ — чёткое 2× увеличение размытых клипов и артов.'],
+  comp_src_bundled:['已内置','Bundled','内蔵済','Встроено'],
+  comp_src_system:['系统已有','System PATH','システム利用','Из системы'],
+  comp_src_downloaded:['已下载','Installed','導入済','Установлено'],
+  comp_src_missing:['未安装','Not installed','未導入','Не установлено'],
+  comp_btn_download:['一键下载','Download','ダウンロード','Скачать'],
+  comp_btn_downloading:['下载中…','Downloading…','取得中…','Загрузка…'],
+  comp_btn_ready:['已就绪','Ready','準備完了','Готово'],
+  comp_need_prefix:['当前操作需要先下载组件：','This action requires downloading: ','この操作にはコンポーネントが必要です：','Для этого действия нужно скачать: '],
+  comp_done_toast:['组件安装完成，功能已立即解锁','Component installed and ready to use','コンポーネントの導入が完了しました','Компонент установлен и готов к работе'],
   trim:['入点 / 出点','In / out','開始・終了','Начало / конец'],
   draftPreview:['预览成品','Render preview','プレビュー','Просмотр'],
   autoPreview:['自动更新','Auto update','自動更新','Авто'],
@@ -211,8 +239,15 @@ function profileView() {
 async function preview(trigger) {
   if(!state.filePath || state.mode==='vinyl') return;
   if(rendering) {renderAgain=true; return;}
+  const needFfmpeg = state.anim!=='static' || (state.mediaInfo && state.mediaInfo.kind==='video');
+  if(needFfmpeg && state.ffmpeg===false) {
+    byId('preview-status').textContent=t('comp_need_prefix')+t('comp_ffmpeg_name');
+    if(trigger !== 'auto') ensureComponentReady('ffmpeg');
+    return;
+  }
   if(state.cutout==='ai' && state.aiRuntime===false) {
     byId('preview-status').textContent=t('lite_no_ai');
+    if(trigger !== 'auto') ensureComponentReady('onnxruntime');
     return;
   }
   if(state.cutout==='ai' && !state.aiModelReady) {
@@ -338,8 +373,12 @@ async function batchLocal(files) {
   if(!files.length) return;
   const options={...collectPayload(),deploy:'local'};
   const useMask=state.cutout==='ai' && byId('opt-ai-static').checked && state.anim!=='static';
+  if((state.mode==='vinyl' || state.anim!=='static') && state.ffmpeg===false) {
+    ensureComponentReady('ffmpeg');
+    return;
+  }
   if(state.mode!=='vinyl' && state.aiRuntime===false && (state.cutout==='ai' || options.upscale==='ai')) {
-    showToast(t('lite_no_ai'));
+    ensureComponentReady('onnxruntime');
     return;
   }
   if(state.mode!=='vinyl' && state.cutout==='ai' && !state.aiModelReady) {
@@ -443,30 +482,201 @@ async function searchPointsShop() {
     if (status) status.textContent = e.message;
   }
 }
-function applyEditionUI() {
-  if (state.aiRuntime !== false) return;
-  const aiCutBtn = document.querySelector('#cutout-seg .seg-btn[data-val="ai"]');
-  if (aiCutBtn) {
-    aiCutBtn.title = t('lite_no_ai');
-    aiCutBtn.style.opacity = '0.55';
-    if (!aiCutBtn.dataset.liteBound) {
-      aiCutBtn.dataset.liteBound = '1';
-      aiCutBtn.addEventListener('click', e => {
-        if (state.aiRuntime === false) {
-          e.stopImmediatePropagation();
-          showToast(t('lite_no_ai'));
-          const darkBtn = document.querySelector('#cutout-seg .seg-btn[data-val="auto-dark"]');
-          if (darkBtn) darkBtn.click();
-        }
-      }, true);
+const compTasks = {};
+let compFocusId = null;
+
+function updateCompBadge() {
+  const dot = byId('comp-dot');
+  if (dot) dot.hidden = state.ffmpeg !== false;
+}
+
+function applyCompStatePayload(data) {
+  if (Array.isArray(data.components)) state.components = data.components;
+  if (typeof data.ai_runtime === 'boolean') state.aiRuntime = data.ai_runtime;
+  if (typeof data.playwright === 'boolean') state.playwright = data.playwright;
+  if (typeof data.ffmpeg === 'boolean') state.ffmpeg = data.ffmpeg;
+  if (typeof data.ai_model === 'boolean') state.aiModelReady = data.ai_model;
+  if (typeof data.sr_model === 'boolean') state.srModelReady = data.sr_model;
+  if (Array.isArray(data.components)) {
+    for (const c of data.components) {
+      if (c.id === 'ffmpeg') state.ffmpeg = Boolean(c.installed);
+      if (c.id === 'playwright') state.playwright = Boolean(c.installed);
+      if (c.id === 'onnxruntime') state.aiRuntime = Boolean(c.installed);
+      if (c.id === 'ai_cutout') state.aiModelReady = Boolean(c.installed);
+      if (c.id === 'ai_upscale') state.srModelReady = Boolean(c.installed);
     }
   }
-  const srOpt = document.querySelector('#opt-upscale option[value="ai"]');
-  if (srOpt) {
-    srOpt.disabled = true;
-    const baseTxt = t('up_ai');
-    srOpt.textContent = `${baseTxt} · ${t('lite_badge')}`;
+  updateCompBadge();
+  applyEditionUI();
+}
+
+function renderComponentsList(focusId = compFocusId) {
+  const box = byId('comp-list');
+  if (!box) return;
+  box.textContent = '';
+  const items = state.components && state.components.length ? state.components : [];
+  for (const item of items) {
+    const cid = item.id;
+    const task = compTasks[cid];
+    const running = Boolean(task && task.status === 'running');
+    const card = document.createElement('div');
+    card.className = 'comp-card';
+    card.dataset.comp = cid;
+    if (focusId && focusId === cid && !item.installed) card.dataset.focus = '1';
+
+    const row = document.createElement('div');
+    row.className = 'comp-row';
+
+    const info = document.createElement('div');
+    info.className = 'comp-info';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'comp-name';
+    const nameTxt = document.createElement('span');
+    nameTxt.textContent = t(`comp_${cid}_name`);
+    const szEl = document.createElement('span');
+    szEl.className = 'comp-size';
+    szEl.textContent = `~${item.download_mb} MB`;
+    const pill = document.createElement('span');
+    pill.className = 'comp-pill ' + (item.installed ? 'ok' : 'miss');
+    pill.textContent = t(`comp_src_${item.source || (item.installed ? 'downloaded' : 'missing')}`);
+    nameEl.append(nameTxt, szEl, pill);
+
+    const descEl = document.createElement('div');
+    descEl.className = 'comp-desc';
+    descEl.textContent = t(`comp_${cid}_desc`);
+    info.append(nameEl, descEl);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = item.installed ? 'btn btn-secondary btn-compact' : 'btn btn-primary btn-compact';
+    btn.disabled = item.installed || running;
+    btn.textContent = item.installed ? t('comp_btn_ready') : (running ? t('comp_btn_downloading') : t('comp_btn_download'));
+    btn.onclick = () => installComponentUI(cid);
+
+    row.append(info, btn);
+    card.append(row);
+
+    if (task && (running || task.status === 'error')) {
+      const prog = document.createElement('div');
+      prog.className = 'comp-prog';
+      const bar = document.createElement('div');
+      bar.className = 'comp-bar';
+      const fill = document.createElement('i');
+      fill.style.width = `${Math.max(2, Math.min(100, Number(task.progress || 0)))}%`;
+      bar.append(fill);
+      const msg = document.createElement('div');
+      msg.className = 'comp-msg';
+      msg.textContent = task.error || task.message || '';
+      prog.append(bar, msg);
+      card.append(prog);
+    }
+    box.append(card);
   }
+}
+
+async function refreshComponents(focusId = compFocusId) {
+  compFocusId = focusId || null;
+  try {
+    const data = await studioRequest('/api/components');
+    applyCompStatePayload(data);
+    for (const active of (data.active_tasks || [])) {
+      compTasks[active.component] = active;
+      pollComponentTask(active.component, active.id);
+    }
+    renderComponentsList(compFocusId);
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function openComponentsModal(focusId = null) {
+  compFocusId = focusId;
+  openModal('comp-scrim');
+  renderComponentsList(focusId);
+  await refreshComponents(focusId);
+}
+
+function ensureComponentReady(compId) {
+  showToast(`${t('comp_need_prefix')}${t(`comp_${compId}_name`)}`);
+  openComponentsModal(compId);
+  return false;
+}
+
+async function pollComponentTask(compId, taskId) {
+  try {
+    const data = await studioRequest(`/api/components/task?id=${encodeURIComponent(taskId)}`);
+    const task = data.task;
+    compTasks[compId] = task;
+    if (task.status === 'running') {
+      renderComponentsList(compFocusId);
+      setTimeout(() => pollComponentTask(compId, taskId), 450);
+      return;
+    }
+    applyCompStatePayload(data);
+    if (task.status === 'done') {
+      delete compTasks[compId];
+      showToast(`${t(`comp_${compId}_name`)} · ${t('comp_done_toast')}`);
+    } else if (task.status === 'error') {
+      showToast(task.error || t('error'));
+    }
+    renderComponentsList(compFocusId);
+  } catch (e) {
+    if (compTasks[compId]) compTasks[compId].status = 'error';
+    renderComponentsList(compFocusId);
+  }
+}
+
+async function installComponentUI(compId) {
+  const mirror = (byId('comp-mirror') || {}).value || 'auto';
+  compTasks[compId] = { component: compId, status: 'running', progress: 2, message: t('comp_btn_downloading') };
+  renderComponentsList(compFocusId);
+  try {
+    const res = await studioRequest('/api/components/install', { component: compId, mirror });
+    compTasks[compId] = res.task || compTasks[compId];
+    renderComponentsList(compFocusId);
+    pollComponentTask(compId, res.task_id);
+  } catch (e) {
+    compTasks[compId] = { component: compId, status: 'error', progress: 0, error: e.message };
+    renderComponentsList(compFocusId);
+    showToast(e.message);
+  }
+}
+
+function applyEditionUI() {
+  const aiCutBtn = document.querySelector('#cutout-seg .seg-btn[data-val="ai"]');
+  const srOpt = document.querySelector('#opt-upscale option[value="ai"]');
+  if (state.aiRuntime === false) {
+    if (aiCutBtn) {
+      aiCutBtn.title = t('lite_no_ai');
+      aiCutBtn.style.opacity = '0.58';
+      if (!aiCutBtn.dataset.liteBound) {
+        aiCutBtn.dataset.liteBound = '1';
+        aiCutBtn.addEventListener('click', e => {
+          if (state.aiRuntime === false) {
+            e.stopImmediatePropagation();
+            showToast(t('lite_no_ai'));
+            const darkBtn = document.querySelector('#cutout-seg .seg-btn[data-val="auto-dark"]');
+            if (darkBtn) darkBtn.click();
+            openComponentsModal('onnxruntime');
+          }
+        }, true);
+      }
+    }
+    if (srOpt) {
+      srOpt.disabled = true;
+      srOpt.textContent = `${t('up_ai')} · ${t('lite_badge')}`;
+    }
+  } else {
+    if (aiCutBtn) {
+      aiCutBtn.title = '';
+      aiCutBtn.style.opacity = '';
+    }
+    if (srOpt) {
+      srOpt.disabled = false;
+      srOpt.textContent = t('up_ai');
+    }
+  }
+  if (byId('comp-scrim')?.classList.contains('open')) renderComponentsList(compFocusId);
 }
 
 async function applyPointsShopTryOn(item) {

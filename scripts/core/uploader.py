@@ -248,11 +248,17 @@ def _is_isolated_windows_desktop() -> bool:
 
 def _ensure_playwright():
     try:
+        from .runtime_manager import ensure_runtime_paths
+
+        ensure_runtime_paths()
+    except Exception:
+        pass
+    try:
         from playwright.sync_api import sync_playwright  # type: ignore
         return sync_playwright
     except ImportError as exc:
         raise RuntimeError(
-            "未安装 playwright。请先运行: python -m pip install playwright"
+            "[PLAYWRIGHT_MISSING] 未安装 Steam 自动上传驱动（Playwright）。请在工作台右上角「组件」中一键下载，或运行 `steam-showcase install-component playwright`。"
         ) from exc
 
 

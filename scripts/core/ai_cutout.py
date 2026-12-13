@@ -58,7 +58,13 @@ _SESSION_CACHE = {}
 
 
 def is_onnxruntime_available() -> bool:
-    """Return True if `onnxruntime` is installed/bundled in the current runtime (False in Lite builds)."""
+    """Return True if `onnxruntime` is bundled or downloaded in `~/.steam-showcase/runtime/`."""
+    try:
+        from .runtime_manager import ensure_runtime_paths
+
+        ensure_runtime_paths()
+    except Exception:
+        pass
     try:
         return importlib.util.find_spec("onnxruntime") is not None
     except Exception:
@@ -199,8 +205,8 @@ def _get_session(
 ):
     if not is_onnxruntime_available():
         raise RuntimeError(
-            "[AI_RUNTIME_UNAVAILABLE] 当前版本不含 AI 模型推理引擎（Lite 轻量版或未安装 onnxruntime），无法使用 AI 动漫抠图。"
-            "可改用「暗底去黑 / 透明图融合」，或前往 GitHub Releases 下载完整版 SteamShowcaseStudio-win64.exe（源码用户请运行: python -m pip install onnxruntime）。"
+            "[AI_RUNTIME_UNAVAILABLE] 当前尚未安装 AI 模型推理引擎（ONNX Runtime ~16 MB），无法使用 AI 动漫抠图。"
+            "请在工作台右上角「组件」中一键下载 ONNX Runtime（或运行 `steam-showcase install-component onnxruntime`），也可改用「暗底去黑 / 透明图融合」。"
         )
     path = ensure_model(model_path=model_path, allow_download=allow_download, mirror=mirror)
     key = str(path.resolve())

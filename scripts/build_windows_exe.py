@@ -12,9 +12,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import List, Optional
 
@@ -108,7 +110,54 @@ LITE_EXTRA_EXCLUDES = [
     "onnxruntime.transformers",
     "onnxruntime.quantization",
     "onnxruntime.training",
+    "playwright",
+    "playwright.sync_api",
+    "playwright.async_api",
+    "playwright._impl",
+    "greenlet",
+    "pyee",
+    "imageio_ffmpeg",
+    "imageio_ffmpeg.binaries",
 ]
+
+# Stdlib modules kept in the ultra-slim Lite exe so runtime-downloaded wheels
+# (`playwright` + `onnxruntime`) import cleanly inside the frozen PyInstaller binary.
+LITE_STDLIB_HIDDEN_IMPORTS = [
+    "ast",
+    "asyncio",
+    "concurrent.futures",
+    "ctypes",
+    "ctypes.util",
+    "dataclasses",
+    "dis",
+    "enum",
+    "fnmatch",
+    "glob",
+    "hmac",
+    "html.parser",
+    "inspect",
+    "ipaddress",
+    "logging",
+    "msvcrt",
+    "pickle",
+    "platform",
+    "secrets",
+    "select",
+    "selectors",
+    "signal",
+    "socket",
+    "ssl",
+    "struct",
+    "subprocess",
+    "sysconfig",
+    "textwrap",
+    "tokenize",
+    "uuid",
+    "xml.etree.ElementTree",
+    "zipfile",
+]
+
+LITE_MAX_SIZE_MB = 100.0
 
 
 def build_pyinstaller_cmd(variant: str, ico_path: Path) -> tuple[List[str], str]:
@@ -142,13 +191,19 @@ def build_pyinstaller_cmd(variant: str, ico_path: Path) -> tuple[List[str], str]
         ui_data_arg,
         "--add-data",
         f"{REPO_ROOT / 'scripts' / 'studio_tools.js'};scripts",
-        "--collect-all",
-        "imageio_ffmpeg",
-        "--collect-all",
-        "playwright",
     ]
     if variant == "full":
-        cmd += ["--collect-all", "onnxruntime"]
+        cmd += [
+            "--collect-all",
+            "imageio_ffmpeg",
+            "--collect-all",
+            "playwright",
+            "--collect-all",
+            "onnxruntime",
+        ]
+    else:
+        for mod in LITE_STDLIB_HIDDEN_IMPORTS:
+            cmd += ["--hidden-import", mod]
 
     cmd += [
         "--hidden-import",
@@ -174,6 +229,8 @@ def build_pyinstaller_cmd(variant: str, ico_path: Path) -> tuple[List[str], str]
         "--hidden-import",
         "core.preview",
         "--hidden-import",
+        "core.runtime_manager",
+        "--hidden-import",
         "core.specs",
         "--hidden-import",
         "core.steam_bg_resolver",
@@ -193,9 +250,9 @@ def build_pyinstaller_cmd(variant: str, ico_path: Path) -> tuple[List[str], str]
     return cmd, exe_name
 
 
-def _build_one(variant: str, ico_path: Path) -> tuple[Path, str]:
+def _build_one(variant: str, ico_path: Path, test_dynamic_install: bool = False) -> tuple[Path, str]:
     cmd, exe_name = build_pyinstaller_cmd(variant, ico_path)
-    label = "Full (with ONNX AI runtime)" if variant == "full" else "Lite (no-AI slim edition)"
+    label = "Full (offline all-in-one)" if variant == "full" else "Lite (<100MB on-demand components)"
     print(f">>> Building Windows single-file executable [{label}] -> {exe_name}.exe...", flush=True)
     subprocess.run(cmd, cwd=str(REPO_ROOT), check=True)
 
@@ -203,23 +260,67 @@ def _build_one(variant: str, ico_path: Path) -> tuple[Path, str]:
     if not exe_path.exists():
         raise FileNotFoundError(f"Expected output missing: {exe_path}")
 
-    # Smoke-test the bundled CLI JSON mode (verifies FFmpeg, imports, and expected edition inside single-file exe)
-    print(f">>> Smoke-testing {exe_path.name} ({exe_path.stat().st_size / 1048576:.1f} MB)...", flush=True)
-    info_proc = subprocess.run(
-        [str(exe_path), "--internal-cli", "info", "--json"],
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    info_payload = json.loads(info_proc.stdout)
-    actual_ed = (info_payload.get("data") or {}).get("edition")
-    if actual_ed != variant:
-        raise RuntimeError(f"Edition mismatch for {exe_path.name}: expected={variant}, got={actual_ed}")
-    subprocess.run([str(exe_path), "--internal-cli", "list-effects", "--json"], check=True)
+    size_mb = exe_path.stat().st_size / 1048576
+    print(f">>> Smoke-testing {exe_path.name} ({size_mb:.1f} MB)...", flush=True)
+    if variant == "lite" and size_mb >= LITE_MAX_SIZE_MB:
+        raise RuntimeError(
+            f"Lite executable exceeded {LITE_MAX_SIZE_MB:.0f} MB cap: {size_mb:.2f} MB"
+        )
+
+    # Run smoke tests with an isolated USERPROFILE so local user cache cannot mask edition behavior
+    with tempfile.TemporaryDirectory(prefix="sss_smoke_home_") as tmp_home:
+        smoke_env = os.environ.copy()
+        smoke_env["USERPROFILE"] = tmp_home
+        smoke_env["HOME"] = tmp_home
+
+        info_proc = subprocess.run(
+            [str(exe_path), "--internal-cli", "info", "--json"],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=smoke_env,
+        )
+        info_payload = json.loads(info_proc.stdout)
+        info_data = info_payload.get("data") or {}
+        actual_ed = info_data.get("edition")
+        if actual_ed != variant:
+            raise RuntimeError(f"Edition mismatch for {exe_path.name}: expected={variant}, got={actual_ed}")
+        if variant == "lite":
+            if info_data.get("ai_runtime") is not False or info_data.get("playwright") is not False:
+                raise RuntimeError(f"Lite build unexpectedly bundled heavy runtimes: {info_data}")
+        subprocess.run([str(exe_path), "--internal-cli", "list-effects", "--json"], check=True, env=smoke_env)
+        subprocess.run([str(exe_path), "--internal-cli", "components", "--json"], check=True, env=smoke_env)
+
+        if variant == "lite" and test_dynamic_install:
+            for comp_id in ("ffmpeg", "onnxruntime", "playwright"):
+                print(f">>> Testing in-app dynamic download inside frozen Lite exe: {comp_id}...", flush=True)
+                dl_proc = subprocess.run(
+                    [str(exe_path), "--internal-cli", "install-component", comp_id, "--mirror", "pypi", "--json"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    env=smoke_env,
+                )
+                dl_payload = json.loads(dl_proc.stdout)
+                if not dl_payload.get("ok") or not (dl_payload.get("data") or {}).get("installed"):
+                    raise RuntimeError(f"Dynamic install failed for {comp_id}: {dl_proc.stdout}")
+            verify_proc = subprocess.run(
+                [str(exe_path), "--internal-cli", "info", "--json"],
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=smoke_env,
+            )
+            verify_data = (json.loads(verify_proc.stdout).get("data") or {})
+            if not (verify_data.get("ffmpeg") and verify_data.get("ai_runtime") and verify_data.get("playwright")):
+                raise RuntimeError(f"Post-install dynamic runtime check failed: {verify_data}")
+            print(">>> Frozen Lite dynamic component verification PASSED (ffmpeg + onnxruntime + playwright)!", flush=True)
 
     digest = sha256_file(exe_path)
-    print(f">>> Build succeeded: {exe_path} ({exe_path.stat().st_size / 1048576:.2f} MB) | SHA256={digest}", flush=True)
+    print(f">>> Build succeeded: {exe_path} ({size_mb:.2f} MB) | SHA256={digest}", flush=True)
 
     spec_file = REPO_ROOT / f"{exe_name}.spec"
     spec_file.unlink(missing_ok=True)
@@ -234,7 +335,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         "--variant",
         choices=["full", "lite", "both"],
         default="full",
-        help="full(含 AI 推理引擎完整版) / lite(无 AI 模型轻量版) / both(同时构建两版)",
+        help="full(离线全内置完整版) / lite(<100MB 软件内按需下载轻量版) / both(同时构建两版)",
+    )
+    parser.add_argument(
+        "--test-dynamic-install",
+        action="store_true",
+        help="在构建完 Lite 单文件 .exe 后，实测在冻结二进制内按需下载并加载 ffmpeg/onnxruntime/playwright",
     )
     args = parser.parse_args([] if argv is None else argv)
     variants = ["full", "lite"] if args.variant == "both" else [args.variant]
@@ -244,7 +350,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     for var in variants:
         if not ico_path.exists():
             ico_path = generate_app_icon(BUILD_DIR / "app.ico")
-        exe_path, digest = _build_one(var, ico_path)
+        exe_path, digest = _build_one(var, ico_path, test_dynamic_install=args.test_dynamic_install)
         checksum_lines.append(f"{digest}  {exe_path.name}")
 
     sums_path = DIST_DIR / "SHA256SUMS.txt"

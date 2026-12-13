@@ -338,8 +338,16 @@ class TestV110Features(unittest.TestCase):
         self.assertEqual(lite_name, "SteamShowcaseStudio-win64-lite")
         self.assertIn("onnxruntime", full_cmd)
         self.assertEqual(full_cmd[full_cmd.index("onnxruntime") - 1], "--collect-all")
-        self.assertIn("onnxruntime", lite_cmd)
-        self.assertEqual(lite_cmd[lite_cmd.index("onnxruntime") - 1], "--exclude-module")
+        self.assertIn("playwright", full_cmd)
+        self.assertIn("imageio_ffmpeg", full_cmd)
+
+        # Ultra-slim Lite (<100MB) excludes onnxruntime, playwright, and imageio_ffmpeg (all downloadable in-app)
+        for heavy in ("onnxruntime", "playwright", "imageio_ffmpeg"):
+            self.assertIn(heavy, lite_cmd)
+            self.assertEqual(lite_cmd[lite_cmd.index(heavy) - 1], "--exclude-module")
+        self.assertIn("core.runtime_manager", lite_cmd)
+        self.assertIn("asyncio", lite_cmd)
+        self.assertLessEqual(build_windows_exe.LITE_MAX_SIZE_MB, 100.0)
 
         # When onnxruntime is absent (Lite build), cutout & AI upscaler fail fast BEFORE downloading any model
         with (
@@ -357,6 +365,114 @@ class TestV110Features(unittest.TestCase):
                 upscaler.upscale_frames([self.art], mode="ai", allow_download=True)
             self.assertIn("AI_RUNTIME_UNAVAILABLE", str(e2.exception))
             mock_dl_sr.assert_not_called()
+
+    def test_runtime_manager_wheel_selection_and_safe_extract(self):
+        import zipfile
+        from core import runtime_manager as rm
+
+        # PEP 503 HTML parsing skips yanked entries, ignores pre-releases, and sorts numerically (1.66.0 > 1.9.2)
+        html = """
+        <a href="playwright-1.9.2-py3-none-win_amd64.whl#sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">playwright-1.9.2-py3-none-win_amd64.whl</a>
+        <a href="playwright-1.66.0-py3-none-win_amd64.whl#sha256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb">playwright-1.66.0-py3-none-win_amd64.whl</a>
+        <a href="playwright-2.0.0rc1-py3-none-win_amd64.whl">playwright-2.0.0rc1-py3-none-win_amd64.whl</a>
+        <a href="playwright-9.9.9-py3-none-win_amd64.whl" data-yanked="">playwright-9.9.9-py3-none-win_amd64.whl</a>
+        """
+        parser = rm._SimpleLinkParser()
+        parser.feed(html)
+        with patch.object(rm, "_platform_wheel_tags", return_value=["win_amd64", "any"]):
+            picked = rm._select_best_wheel(parser.links, "https://mirrors.aliyun.com/pypi/simple/playwright/", 3, 11)
+        self.assertIsNotNone(picked)
+        self.assertEqual(picked[1], "playwright-1.66.0-py3-none-win_amd64.whl")
+        self.assertEqual(picked[2], "b" * 64)
+
+        # Requires-Dist parser filters extra-only deps & honors version constraint
+        deps = rm._parse_required_deps(
+            [
+                "greenlet<4.0.0,>=3.1.1",
+                "numpy>=1.21.6",
+                'sympy; extra == "symbolic"',
+                'tomli; python_version < "3.8"',
+            ],
+            skip={"numpy"},
+        )
+        self.assertEqual(len(deps), 1)
+        self.assertEqual(deps[0][0], "greenlet")
+        self.assertTrue(deps[0][1]((3, 5, 6, 0, 0)))
+        self.assertFalse(deps[0][1]((4, 0, 0, 0, 0)))
+
+        # Zip-Slip path traversal is blocked
+        bad_whl = self.tmp / "evil.whl"
+        with zipfile.ZipFile(bad_whl, "w") as zf:
+            zf.writestr("../escape.txt", "pwn")
+        with self.assertRaises(RuntimeError):
+            rm._extract_wheel_safe(bad_whl, self.tmp / "extract_out")
+
+        # Safe extraction returns METADATA Requires-Dist
+        good_whl = self.tmp / "good-1.0.0-py3-none-any.whl"
+        with zipfile.ZipFile(good_whl, "w") as zf:
+            zf.writestr("good/__init__.py", "X = 42\n")
+            zf.writestr("good-1.0.0.dist-info/METADATA", "Name: good\nRequires-Dist: flatbuffers\n")
+        reqs = rm._extract_wheel_safe(good_whl, self.tmp / "good_out")
+        self.assertTrue((self.tmp / "good_out" / "good" / "__init__.py").is_file())
+        self.assertEqual(reqs, ["flatbuffers"])
+
+    def test_studio_components_api_and_csrf(self):
+        import json
+        import threading
+        import time
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        import studio
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), studio.StudioHandler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/components", timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            ids = [c["id"] for c in data["components"]]
+            self.assertEqual(ids, ["ffmpeg", "playwright", "onnxruntime", "ai_cutout", "ai_upscale"])
+
+            # POST /api/components/install without CSRF token -> 403
+            req_no_tok = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/components/install",
+                data=json.dumps({"component": "ffmpeg"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req_no_tok, timeout=5)
+            self.assertEqual(ctx.exception.code, 403)
+
+            # POST with valid token + mocked install_component -> background task finishes cleanly
+            fake_status = {"id": "onnxruntime", "installed": True, "source": "downloaded", "download_mb": 16}
+            with patch.object(studio, "install_component", return_value=fake_status):
+                req_ok = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/components/install",
+                    data=json.dumps({"component": "onnxruntime", "mirror": "aliyun"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Studio-Token": studio.STUDIO_TOKEN},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_ok, timeout=5) as resp:
+                    start_data = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(start_data["ok"])
+                tid = start_data["task_id"]
+
+                final = None
+                for _ in range(30):
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/components/task?id={tid}", timeout=5) as r2:
+                        final = json.loads(r2.read().decode("utf-8"))
+                    if final["task"]["status"] in ("done", "error"):
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(final["task"]["status"], "done")
+                self.assertEqual(final["task"]["result"]["id"], "onnxruntime")
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

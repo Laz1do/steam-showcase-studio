@@ -4,6 +4,13 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.11] - 2026-12-13
+
+### Added
+- **Ultra-Slim Windows Lite Build (< 40 MB) & In-App Component Manager**: Stripped heavy bundled binaries (`imageio-ffmpeg` ~100 MB, `playwright/node.exe` ~95 MB, `onnxruntime` ~52 MB) out of `SteamShowcaseStudio-win64-lite.exe` so the single-file executable is well under 100 MB.
+- **In-App On-Demand Downloads & Hot-Loading (`scripts/core/runtime_manager.py`, `/api/components*`, CLI `components` / `install-component`)**: Added a 4-language **Component Manager** modal in the workbench topbar (plus automatic prompts when a feature requires an uninstalled runtime). Users can download **FFmpeg**, **Playwright**, **ONNX Runtime**, and both AI models directly inside the software with automatic Chinese mirror fallback (`Aliyun` → `Tsinghua` → `Official PyPI`), SHA256 verification, Zip-Slip protection, and instant hot-loading with zero restart.
+- **CI End-to-End Frozen Dynamic-Install Verification**: `scripts/build_windows_exe.py --test-dynamic-install` enforces a `< 100 MB` size cap on Lite and verifies downloading + loading `ffmpeg`, `onnxruntime`, and `playwright` inside the actual frozen `SteamShowcaseStudio-win64-lite.exe` before publishing each Release.
+
 ## [1.0.10] - 2026-12-13
 
 ### Fixed

@@ -55,6 +55,14 @@ from core.media import (
     resolve_input_source,
 )
 from core.points_shop import search_points_shop_backgrounds
+from core.runtime_manager import (
+    COMPONENT_IDS,
+    ensure_runtime_paths,
+    get_all_components_status,
+    get_component_status,
+    install_component,
+    is_playwright_available,
+)
 from core.steam_bg_resolver import is_steam_bg_page_url, resolve_steam_bg_url
 from core.steam_qr_auth import begin_qr_login, finalize_qr_tokens_to_cookies, poll_qr_login
 from core.update_check import check_for_update
@@ -96,6 +104,8 @@ ALLOWED_DIRS: Set[Path] = set()
 STEAM_BG_PREVIEW_CACHE: Optional[Dict[str, Any]] = None
 SHOP_THUMB_CACHE: Dict[str, tuple[str, bytes]] = {}
 SHOP_THUMB_LOCK = threading.Lock()
+COMP_TASKS: Dict[str, Dict[str, Any]] = {}
+COMP_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
 STEAM_LOCK = threading.Lock()
 QR_LOCK = threading.Lock()
@@ -903,6 +913,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/init":
+            ensure_runtime_paths()
             init_media = None
             if INITIAL_FILE and INITIAL_FILE.exists():
                 try:
@@ -912,10 +923,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                     init_media = None
             steam_state = read_cached_steam_session()
             ai_rt = is_onnxruntime_available()
+            pw_ok = is_playwright_available()
+            comps = get_all_components_status()
+            ffmpeg_ok = any(c["id"] == "ffmpeg" and c["installed"] for c in comps)
             self._send_json({
                 "version": __version__,
                 "edition": "full" if ai_rt else "lite",
                 "ai_runtime": ai_rt,
+                "ffmpeg": ffmpeg_ok,
+                "playwright": pw_ok,
+                "components": comps,
                 "gifsicle": bool(find_gifsicle()),
                 "ai_model": is_model_available(),
                 "sr_model": is_sr_model_available(),
@@ -926,6 +943,35 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "custom_effects": discover_user_effects(),
                 "effects_dir": str(resolve_user_effects_dir()),
             })
+            return
+
+        if parsed.path == "/api/components":
+            ensure_runtime_paths()
+            with COMP_LOCK:
+                active = [dict(v) for v in COMP_TASKS.values() if v.get("status") == "running"]
+            self._send_json({
+                "components": get_all_components_status(),
+                "active_tasks": active,
+            })
+            return
+
+        if parsed.path == "/api/components/task":
+            qs = parse_qs(parsed.query)
+            tid = (qs.get("id") or [""])[0].strip()
+            with COMP_LOCK:
+                task = dict(COMP_TASKS[tid]) if tid in COMP_TASKS else None
+            if not task:
+                self._send_json({"error": "组件下载任务不存在"}, 404)
+                return
+            payload = {"task": task}
+            if task.get("status") in ("done", "error"):
+                payload["components"] = get_all_components_status()
+                payload["ai_runtime"] = is_onnxruntime_available()
+                payload["playwright"] = is_playwright_available()
+                payload["ffmpeg"] = get_component_status("ffmpeg")["installed"]
+                payload["ai_model"] = is_model_available()
+                payload["sr_model"] = is_sr_model_available()
+            self._send_json(payload)
             return
 
         if parsed.path == "/api/effects":
@@ -1328,6 +1374,67 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True})
             except Exception as e:
                 self._send_json({"error": str(e)}, 400)
+            return
+
+        if parsed.path == "/api/components/install":
+            try:
+                data = json.loads(body.decode("utf-8")) if body else {}
+            except Exception:
+                self._send_json({"error": "无效的 JSON 请求体"}, 400)
+                return
+            comp_id = str(data.get("component") or "").strip().lower()
+            mirror = str(data.get("mirror") or "auto").strip().lower()
+            if comp_id not in COMPONENT_IDS:
+                self._send_json({"error": f"不支持的组件: {comp_id}"}, 400)
+                return
+            if mirror not in ("auto", "aliyun", "tsinghua", "pypi"):
+                mirror = "auto"
+
+            with COMP_LOCK:
+                for existing in COMP_TASKS.values():
+                    if existing.get("component") == comp_id and existing.get("status") == "running":
+                        self._send_json({"ok": True, "task_id": existing["id"], "task": dict(existing)})
+                        return
+                tid = uuid.uuid4().hex[:10]
+                task = {
+                    "id": tid,
+                    "component": comp_id,
+                    "mirror": mirror,
+                    "status": "running",
+                    "progress": 1,
+                    "message": "正在准备下载…",
+                    "error": None,
+                    "result": None,
+                }
+                COMP_TASKS[tid] = task
+
+            def _run_install() -> None:
+                def _cb(pct: int, msg: str) -> None:
+                    with COMP_LOCK:
+                        t_ref = COMP_TASKS.get(tid)
+                        if t_ref is not None:
+                            t_ref["progress"] = max(0, min(100, int(pct)))
+                            t_ref["message"] = str(msg)
+
+                try:
+                    res = install_component(comp_id, mirror=mirror, progress_cb=_cb)
+                    with COMP_LOCK:
+                        t_ref = COMP_TASKS.get(tid)
+                        if t_ref is not None:
+                            t_ref["status"] = "done"
+                            t_ref["progress"] = 100
+                            t_ref["message"] = "安装完成"
+                            t_ref["result"] = res
+                except Exception as exc:
+                    with COMP_LOCK:
+                        t_ref = COMP_TASKS.get(tid)
+                        if t_ref is not None:
+                            t_ref["status"] = "error"
+                            t_ref["error"] = str(exc)
+                            t_ref["message"] = str(exc)
+
+            threading.Thread(target=_run_install, daemon=True).start()
+            self._send_json({"ok": True, "task_id": tid, "task": dict(task)})
             return
 
         if parsed.path == "/api/steam/qr/start":

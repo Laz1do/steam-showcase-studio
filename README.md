@@ -110,14 +110,14 @@ python -B scripts/steam_showcase.py points-shop -q "Cyberpunk 2077" --type anima
 ## 快速开始
 
 ### 方式 A：Windows 免安装单文件版 / Scoop（推荐普通用户）
-前往 [**Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) 按需下载对应单文件 `.exe`（均内置 Python 与 FFmpeg，双击运行自动打开 `http://127.0.0.1:18765/`），或使用 [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json) 通过 Scoop 安装：
+前往 [**Releases**](https://github.com/Laz1do/steam-showcase-studio/releases) 按需下载对应单文件 `.exe`（双击运行自动打开 `http://127.0.0.1:18765/`），或使用 [packaging/scoop/steam-showcase-studio.json](./packaging/scoop/steam-showcase-studio.json) 通过 Scoop 安装：
 
 | 版本 | 文件名 | 差异与适用场景 |
 | :--- | :--- | :--- |
-| **完整版 (Full)** | `SteamShowcaseStudio-win64.exe` | 内置 ONNX Runtime 推理引擎，支持全部功能（含 **AI 动漫抠图** 与 **2× AI 动漫超分**，模型文件首次使用时按需下载） |
-| **无 AI 轻量版 (Lite)** | `SteamShowcaseStudio-win64-lite.exe` | **不含 AI 推理引擎，体积更小、冷启动更快**；完整保留 5 大展柜、黑胶唱片（4 质感 + 一键装柜）、扫码登录自动上传装柜、点数商店试衣间、暗底去黑/透明图融合、离线 2× 快速锐化、补帧与调色 |
+| **按需轻量版 (Lite · 推荐)** | `SteamShowcaseStudio-win64-lite.exe` | **< 40 MB（远小于 100 MB）**，下载秒完；在软件右上角**「组件」**中心按需一键下载 FFmpeg、Playwright 自动上传驱动、ONNX Runtime AI 引擎与 AI 模型（阿里云/清华镜像加速 + SHA256 校验），下载后立即热加载解锁全功能 |
+| **离线完整版 (Full)** | `SteamShowcaseStudio-win64.exe` | **~122 MB**，已内置 FFmpeg + Steam 自动上传驱动 + ONNX Runtime 推理引擎，开箱即用（AI 模型首次使用时按需下载） |
 
-> 推送 `v*` 标签（如 `git tag v1.0.8 && git push origin v1.0.8`）时，GitHub Actions 会自动跑完 `ruff` + 全部单元与 Playwright UI 测试，同时打包完整版与 Lite 轻量版单文件 `.exe` 及 `SHA256SUMS.txt` 发布到 Releases。
+> 推送 `v*` 标签（如 `git tag v1.0.11 && git push origin v1.0.11`）时，GitHub Actions 会自动跑完 `ruff` + 全部单元与 Playwright UI 测试，同时打包完整版与 `< 100 MB` 按需轻量版 `.exe`（并实测冻结版内按需下载加载组件）发布到 Releases。
 
 ### 方式 B：源码启动或 `pipx` 安装（Python 3.10+）
 ```bash
