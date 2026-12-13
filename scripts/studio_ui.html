@@ -1417,6 +1417,19 @@
   .comp-bar {height:6px;border-radius:999px;background:var(--panel);overflow:hidden}
   .comp-bar > i {display:block;height:100%;width:0;background:var(--accent);transition:width .25s ease}
   .comp-msg {font-size:11.5px;color:var(--text-2);word-break:break-word}
+  .rail-ver-btn {width:100%;background:none;border:0;cursor:pointer;text-align:left;font-family:inherit}
+  .upd-modal {max-width:620px;width:94vw}
+  .upd-summary {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:11px 14px;border-radius:12px;background:var(--panel);margin:10px 0}
+  .upd-ver-line {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px;font-weight:600;color:var(--text)}
+  .upd-notes {max-height:135px;overflow:auto;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface);font-size:12px;line-height:1.55;color:var(--text-2);white-space:pre-wrap;word-break:break-word;margin-bottom:12px}
+  .upd-ed-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin:8px 0 12px}
+  .upd-ed-card {border:1.5px solid var(--border);border-radius:12px;padding:11px 13px;background:var(--surface);cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:5px;transition:border-color .18s,box-shadow .18s,background .18s}
+  .upd-ed-card:hover {border-color:rgba(232,76,79,.45)}
+  .upd-ed-card.active {border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 3px rgba(232,76,79,.13)}
+  .upd-ed-head {display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13.5px;font-weight:600;color:var(--text)}
+  .upd-ed-desc {font-size:12px;color:var(--text-2);line-height:1.45}
+  .upd-foot {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+  .upd-foot-grp {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   @media(max-width:620px){.nav-list{overflow-x:auto}.nav-item{flex-shrink:0}.studio-pad{padding:12px}
     #compare img,#compare video{height:140px}.record-card{justify-content:center}}
 </style>
@@ -1491,13 +1504,18 @@
     </div>
 
     <div class="rail-footer">
-      <a class="update-pill" id="update-pill" href="https://github.com/Laz1do/steam-showcase-studio/releases/latest" target="_blank" rel="noopener noreferrer">
+      <button class="update-pill" id="update-pill" type="button" onclick="openUpdateModal(false)">
         <span style="display:inline-flex;align-items:center;gap:7px;min-width:0;overflow:hidden;">
           <span class="update-dot"></span>
           <span id="update-pill-text" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
         </span>
-        <svg class="ic ic-sm" style="width:13px;height:13px;flex-shrink:0;" viewBox="0 0 24 24"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
-      </a>
+        <svg class="ic ic-sm" style="width:13px;height:13px;flex-shrink:0;" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
+      <button class="rail-link rail-ver-btn" id="btn-check-update" type="button" onclick="openUpdateModal(true)" title="检查或切换软件新版本">
+        <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span id="rail-ver-text">v1.0</span>
+        <svg class="ic ic-sm rail-link-ext" style="width:13px;height:13px;" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+      </button>
       <a class="rail-link" href="https://github.com/Laz1do" target="_blank" rel="noopener noreferrer" title="GitHub · Laz1do">
         <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
         <span>github.com/Laz1do</span>
@@ -2022,6 +2040,68 @@
   </div>
 </div>
 
+<!-- 玻璃拟态浮层 6：软件版本更新中心 -->
+<div class="overlay-scrim" id="update-scrim" onclick="if(event.target===this) closeModal('update-scrim')">
+  <div class="glass-modal upd-modal">
+    <div class="block-head">
+      <div>
+        <h3 class="modal-title" data-i18n="upd_title">软件更新中心</h3>
+        <div class="block-hint" style="margin-top:4px;" data-i18n="upd_hint">可在轻量版与完整版之间自由选择并在线更新，校验 SHA256 后一键重启替换</div>
+      </div>
+      <button class="btn btn-secondary btn-compact" type="button" onclick="closeModal('update-scrim')" data-i18n="qr_close">关闭</button>
+    </div>
+    <div class="upd-summary">
+      <div class="upd-ver-line" id="upd-ver-summary">—</div>
+      <button class="btn btn-ghost btn-compact" type="button" id="btn-upd-recheck" onclick="refreshUpdateModal(true)" data-i18n="upd_recheck">重新检查</button>
+    </div>
+    <div class="upd-notes" id="upd-notes" hidden></div>
+    <div style="font-size:12.5px;color:var(--text-2);font-weight:600;" data-i18n="upd_pick_edition">选择要更新 / 切换的版本</div>
+    <div class="upd-ed-grid" id="upd-ed-grid">
+      <button class="upd-ed-card" type="button" data-ed="lite" id="upd-ed-lite" onclick="selectUpdateEdition('lite')">
+        <div class="upd-ed-head">
+          <span data-i18n="upd_ed_lite_name">按需轻量版 (Lite)</span>
+          <span class="comp-size" id="upd-ed-lite-size">~27 MB</span>
+        </div>
+        <div class="upd-ed-desc" data-i18n="upd_ed_lite_desc">体积超小（远小于 100 MB），FFmpeg / 自动上传 / AI 引擎在软件内按需下载</div>
+      </button>
+      <button class="upd-ed-card" type="button" data-ed="full" id="upd-ed-full" onclick="selectUpdateEdition('full')">
+        <div class="upd-ed-head">
+          <span data-i18n="upd_ed_full_name">离线完整版 (Full)</span>
+          <span class="comp-size" id="upd-ed-full-size">~122 MB</span>
+        </div>
+        <div class="upd-ed-desc" data-i18n="upd_ed_full_desc">已内置 FFmpeg + Steam 自动上传驱动 + ONNX Runtime，离线开箱即用</div>
+      </button>
+    </div>
+    <div class="comp-toolbar" style="margin:6px 0 8px;">
+      <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-2);">
+        <span data-i18n="comp_mirror">下载源</span>
+        <select class="compact-select" id="upd-mirror">
+          <option value="auto" data-i18n="upd_mirror_auto">自动加速（gh-proxy → ghfast → GitHub）</option>
+          <option value="gh-proxy">gh-proxy</option>
+          <option value="ghfast">ghfast</option>
+          <option value="github" data-i18n="upd_mirror_gh">GitHub 直连</option>
+        </select>
+      </label>
+      <span class="block-hint" id="upd-mode-note"></span>
+    </div>
+    <div class="comp-prog" id="upd-prog-wrap" hidden>
+      <div class="comp-bar"><i id="upd-prog-bar"></i></div>
+      <div class="comp-msg" id="upd-prog-msg"></div>
+    </div>
+    <div class="upd-foot">
+      <div class="upd-foot-grp">
+        <button class="btn btn-ghost btn-compact" type="button" id="btn-upd-skip" onclick="skipCurrentUpdate()" data-i18n="upd_skip" hidden>暂不更新</button>
+        <a class="btn btn-ghost btn-compact" id="upd-gh-link" href="https://github.com/Laz1do/steam-showcase-studio/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="upd_open_gh">GitHub ↗</a>
+      </div>
+      <div class="upd-foot-grp">
+        <button class="btn btn-secondary btn-compact" type="button" id="btn-upd-open-dir" onclick="openUpdateDir()" data-i18n="btn_open_dir" hidden>打开文件夹</button>
+        <button class="btn btn-primary btn-compact" type="button" id="btn-upd-download" onclick="startUpdateDownload()" data-i18n="upd_download_btn">下载并更新</button>
+        <button class="btn btn-primary btn-compact" type="button" id="btn-upd-apply" onclick="applyDownloadedUpdate()" data-i18n="upd_apply_btn" hidden>立即重启并应用</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- 胶囊形玻璃 Toast -->
 <div class="toast" id="toast"></div>
 
@@ -2322,6 +2402,10 @@ const state = {
   cropHeight: '',
   focusX: 0.5,
   focusY: 0.5,
+  version: '',
+  bundledEdition: 'full',
+  isFrozen: false,
+  canSelfUpdate: false,
   aiRuntime: true,
   ffmpeg: true,
   playwright: true,
@@ -2982,15 +3066,21 @@ async function startSteamEdgeLogin(force = false) {
 function renderUpdatePill() {
   const pill = document.getElementById('update-pill');
   const txt = document.getElementById('update-pill-text');
+  const verTxt = document.getElementById('rail-ver-text');
+  if (verTxt && state.version) {
+    const edLbl = state.bundledEdition === 'lite' ? 'Lite' : 'Full';
+    verTxt.textContent = `v${state.version} · ${edLbl}`;
+  }
   if (!pill || !txt) return;
   const u = state.updateInfo;
-  if (!u || !u.available) {
+  let skipped = '';
+  try { skipped = localStorage.getItem('studio_skipped_version') || ''; } catch (_) {}
+  const ver = (u && (u.latest_tag || ('v' + (u.latest_version || '')))) || '';
+  if (!u || !u.available || (skipped && skipped === ver)) {
     pill.style.display = 'none';
     return;
   }
-  const ver = u.latest_tag || ('v' + (u.latest_version || ''));
   txt.textContent = `${t('update_avail')} ${ver}`;
-  pill.href = u.release_url || 'https://github.com/Laz1do/steam-showcase-studio/releases/latest';
   pill.style.display = 'flex';
 }
 
@@ -3862,6 +3952,10 @@ async function init() {
   selectMode('artwork');
   const resp = await fetch('/api/init');
   const data = await resp.json();
+  state.version = data.version || '';
+  state.bundledEdition = data.bundled_edition || (data.ai_runtime === false ? 'lite' : 'full');
+  state.isFrozen = Boolean(data.is_frozen);
+  state.canSelfUpdate = Boolean(data.can_self_update);
   state.aiRuntime = data.ai_runtime !== false;
   state.ffmpeg = data.ffmpeg !== false;
   state.playwright = data.playwright !== false;
@@ -3870,6 +3964,7 @@ async function init() {
   state.srModelReady = Boolean(data.sr_model);
   if (typeof applyEditionUI === 'function') applyEditionUI();
   if (typeof updateCompBadge === 'function') updateCompBadge();
+  renderUpdatePill();
   state.steam = data.steam || { logged_in: Boolean(data.edge_profile), verified: false };
   state.steamBusy = Boolean(data.steam_auth && data.steam_auth.busy);
   renderCustomEffects(data.custom_effects || []);

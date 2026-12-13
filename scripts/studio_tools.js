@@ -85,6 +85,33 @@ const labels = {
   comp_btn_ready:['已就绪','Ready','準備完了','Готово'],
   comp_need_prefix:['当前操作需要先下载组件：','This action requires downloading: ','この操作にはコンポーネントが必要です：','Для этого действия нужно скачать: '],
   comp_done_toast:['组件安装完成，功能已立即解锁','Component installed and ready to use','コンポーネントの導入が完了しました','Компонент установлен и готов к работе'],
+  upd_title:['软件更新中心','Software Update','ソフトウェア更新','Центр обновлений'],
+  upd_hint:['可在轻量版与完整版之间自由选择并在线更新，校验 SHA256 后一键重启替换','Choose Lite or Full edition to update online with SHA256 verification and one-click restart.','軽量版・完全版を自由に選んでオンライン更新（SHA256 検証・ワンクリック再起動）。','Выберите Lite или Full для онлайн-обновления с проверкой SHA256 и перезапуском.'],
+  upd_recheck:['重新检查','Check again','再確認','Проверить'],
+  upd_checking:['正在检查 GitHub 最新版本…','Checking GitHub for the latest release…','最新リリースを確認中…','Проверка новой версии на GitHub…'],
+  upd_check_fail:['检查更新失败，请检查网络或代理设置','Failed to check for updates. Check your network or proxy.','更新の確認に失敗しました。通信環境をご確認ください。','Не удалось проверить обновления. Проверьте сеть или прокси.'],
+  upd_latest_ok:['已是最新版本','Up to date','最新バージョンです','Установлена последняя версия'],
+  upd_has_new:['发现新版本','New version available','新バージョンあり','Доступно обновление'],
+  upd_cur_tag:['当前','Current','現在','Текущая'],
+  upd_pick_edition:['选择要更新 / 切换的版本','Choose edition to download / switch','更新・切替するエディションを選択','Выберите редакцию для загрузки / перехода'],
+  upd_ed_lite_name:['按需轻量版 (Lite)','Lite On-Demand','軽量版 (Lite)','Лёгкая (Lite)'],
+  upd_ed_lite_desc:['体积超小（远小于 100 MB），FFmpeg / 自动上传 / AI 引擎在软件内按需下载','Ultra-slim (< 40 MB); downloads FFmpeg, Playwright, and AI runtime on demand inside the app.','超軽量（40 MB 未満）。必要コンポーネントはアプリ内で随時取得。','Сверхлёгкая (< 40 МБ); FFmpeg, Playwright и ИИ загружаются по мере надобности.'],
+  upd_ed_full_name:['离线完整版 (Full)','Full Offline','完全版 (Full)','Полная (Full)'],
+  upd_ed_full_desc:['已内置 FFmpeg + Steam 自动上传驱动 + ONNX Runtime，离线开箱即用','Pre-bundles FFmpeg, Playwright, and ONNX Runtime out of the box.','FFmpeg・Playwright・ONNX Runtime をすべて同梱。','Включает FFmpeg, Playwright и ONNX Runtime из коробки.'],
+  upd_mirror_auto:['自动加速（gh-proxy → ghfast → GitHub）','Auto (gh-proxy → ghfast → GitHub)','自動（gh-proxy → ghfast → GitHub）','Авто (gh-proxy → ghfast → GitHub)'],
+  upd_mirror_gh:['GitHub 直连','GitHub Direct','GitHub 直接','Прямо с GitHub'],
+  upd_skip:['暂不更新','Skip this version','この版をスキップ','Пропустить версию'],
+  upd_skipped_toast:['已忽略该版本提醒，随时可在左下角版本号处手动更新','Update reminder dismissed. You can update anytime from the version button.','通知を非表示にしました。左下のバージョン表示からいつでも更新できます。','Уведомление скрыто. Обновиться можно в любое время через кнопку версии.'],
+  upd_open_gh:['GitHub ↗','GitHub ↗','GitHub ↗','GitHub ↗'],
+  upd_download_btn:['下载并更新','Download Update','ダウンロードして更新','Скачать обновление'],
+  upd_switch_btn:['下载并切换版本','Download & Switch','ダウンロードして切替','Скачать и перейти'],
+  upd_redownload_btn:['重新下载此版本','Re-download','再ダウンロード','Скачать снова'],
+  upd_downloading:['正在下载并校验…','Downloading & verifying…','ダウンロード・検証中…','Загрузка и проверка…'],
+  upd_apply_btn:['立即重启并应用','Restart & Apply','再起動して適用','Перезапустить и применить'],
+  upd_ready_replace:['SHA256 校验通过！点击「立即重启并应用」即可自动替换并启动新版本。','SHA256 verified! Click Restart & Apply to swap and relaunch automatically.','SHA256 検証完了！「再起動して適用」で自動更新・再起動します。','SHA256 проверен! Нажмите «Перезапустить и применить» для замены и запуска.'],
+  upd_ready_manual:['SHA256 校验通过！新版本 .exe 已下载完毕，可点击「打开文件夹」直接运行或替换。','SHA256 verified! The new .exe is ready — click Open Folder to run or copy it.','SHA256 検証完了！フォルダを開いて新版 .exe を実行・置換できます。','SHA256 проверен! Новый .exe скачан — откройте папку для запуска или замены.'],
+  upd_restarting:['正在应用新版本并重启，完成后将自动刷新页面…','Applying update and restarting… This page will reload automatically.','更新を適用して再起動中…完了後に自動で再読み込みします。','Применение обновления и перезапуск… Страница обновится автоматически.'],
+  upd_source_hint:['源码模式：可下载新版 Windows .exe，或执行 pip install -U steam-showcase-studio','Source mode: download the Windows .exe or run pip install -U steam-showcase-studio','ソース実行中：Windows .exe 取得または pip install -U steam-showcase-studio','Режим исходников: скачайте .exe или выполните pip install -U steam-showcase-studio'],
   trim:['入点 / 出点','In / out','開始・終了','Начало / конец'],
   draftPreview:['预览成品','Render preview','プレビュー','Просмотр'],
   autoPreview:['自动更新','Auto update','自動更新','Авто'],
@@ -677,6 +704,230 @@ function applyEditionUI() {
     }
   }
   if (byId('comp-scrim')?.classList.contains('open')) renderComponentsList(compFocusId);
+  if (byId('update-scrim')?.classList.contains('open')) renderUpdateModal();
+}
+
+let updSelectedEdition = null;
+let updTask = null;
+let updChecking = false;
+
+function selectUpdateEdition(ed) {
+  updSelectedEdition = ed === 'full' ? 'full' : 'lite';
+  if (updTask && updTask.status !== 'running' && updTask.edition !== updSelectedEdition) {
+    updTask = null;
+  }
+  renderUpdateModal();
+}
+
+function renderUpdateModal() {
+  const curEd = state.bundledEdition || (state.aiRuntime === false ? 'lite' : 'full');
+  if (!updSelectedEdition) updSelectedEdition = curEd;
+
+  const u = state.updateInfo || {};
+  const assets = u.assets || {};
+  const sumEl = byId('upd-ver-summary');
+  if (sumEl) {
+    sumEl.textContent = '';
+    const curBadge = document.createElement('span');
+    curBadge.textContent = `v${state.version || u.current_version || '?'} (${curEd === 'lite' ? 'Lite' : 'Full'})`;
+    const pill = document.createElement('span');
+    if (updChecking) {
+      pill.className = 'comp-pill';
+      pill.textContent = t('upd_checking');
+    } else if (u.checked && u.available) {
+      pill.className = 'comp-pill miss';
+      pill.textContent = `${t('upd_has_new')} ${u.latest_tag || ('v' + u.latest_version)}`;
+    } else if (u.checked) {
+      pill.className = 'comp-pill ok';
+      pill.textContent = `${t('upd_latest_ok')} (${u.latest_tag || ('v' + u.latest_version)})`;
+    } else {
+      pill.className = 'comp-pill';
+      pill.textContent = t('upd_check_fail');
+    }
+    sumEl.append(curBadge, pill);
+  }
+
+  const notesEl = byId('upd-notes');
+  if (notesEl) {
+    const rawNotes = (u.notes || '').trim();
+    notesEl.hidden = !rawNotes;
+    notesEl.textContent = rawNotes;
+  }
+
+  for (const ed of ['lite', 'full']) {
+    const card = byId(`upd-ed-${ed}`);
+    if (card) card.classList.toggle('active', updSelectedEdition === ed);
+    const szEl = byId(`upd-ed-${ed}-size`);
+    if (szEl) {
+      const mb = assets[ed] && assets[ed].size_mb;
+      const curTag = ed === curEd ? ` · ${t('upd_cur_tag')}` : '';
+      szEl.textContent = (mb ? `${mb} MB` : (ed === 'lite' ? '~27 MB' : '~122 MB')) + curTag;
+    }
+  }
+
+  const modeNote = byId('upd-mode-note');
+  if (modeNote) {
+    modeNote.textContent = state.canSelfUpdate ? '' : t('upd_source_hint');
+  }
+
+  const ghLink = byId('upd-gh-link');
+  if (ghLink && u.release_url) ghLink.href = u.release_url;
+
+  const skipBtn = byId('btn-upd-skip');
+  if (skipBtn) skipBtn.hidden = !(u.checked && u.available);
+
+  const running = Boolean(updTask && updTask.status === 'running');
+  const doneRes = updTask && updTask.status === 'done' && updTask.edition === updSelectedEdition ? updTask.result : null;
+  const progWrap = byId('upd-prog-wrap');
+  const progBar = byId('upd-prog-bar');
+  const progMsg = byId('upd-prog-msg');
+  if (progWrap && progBar && progMsg) {
+    if (updTask) {
+      progWrap.hidden = false;
+      progBar.style.width = `${Math.max(2, Math.min(100, Number(updTask.progress || 0)))}%`;
+      if (doneRes) {
+        progMsg.textContent = doneRes.can_replace ? t('upd_ready_replace') : t('upd_ready_manual');
+      } else {
+        progMsg.textContent = updTask.error || updTask.message || '';
+      }
+    } else {
+      progWrap.hidden = true;
+    }
+  }
+
+  const dlBtn = byId('btn-upd-download');
+  const applyBtn = byId('btn-upd-apply');
+  const dirBtn = byId('btn-upd-open-dir');
+  if (dlBtn) {
+    dlBtn.disabled = running || updChecking || !u.checked || !assets[updSelectedEdition];
+    dlBtn.hidden = Boolean(doneRes && doneRes.can_replace);
+    if (running) dlBtn.textContent = t('upd_downloading');
+    else if (u.available) dlBtn.textContent = t('upd_download_btn');
+    else if (updSelectedEdition !== curEd) dlBtn.textContent = t('upd_switch_btn');
+    else dlBtn.textContent = t('upd_redownload_btn');
+  }
+  if (applyBtn) {
+    applyBtn.hidden = !(doneRes && doneRes.can_replace);
+    applyBtn.disabled = running;
+  }
+  if (dirBtn) {
+    dirBtn.hidden = !(doneRes && doneRes.dir);
+  }
+}
+
+async function refreshUpdateModal(force = true) {
+  updChecking = true;
+  renderUpdateModal();
+  try {
+    const data = await studioRequest(`/api/update-check?force=${force ? '1' : '0'}`);
+    state.updateInfo = data;
+    if (data.bundled_edition) state.bundledEdition = data.bundled_edition;
+    if (typeof data.can_self_update === 'boolean') state.canSelfUpdate = data.can_self_update;
+    renderUpdatePill();
+  } catch (e) {
+    showToast(e.message);
+  } finally {
+    updChecking = false;
+    renderUpdateModal();
+  }
+}
+
+async function openUpdateModal(forceCheck = false) {
+  updSelectedEdition = state.bundledEdition || (state.aiRuntime === false ? 'lite' : 'full');
+  openModal('update-scrim');
+  renderUpdateModal();
+  if (forceCheck || !state.updateInfo || !state.updateInfo.checked) {
+    await refreshUpdateModal(true);
+  }
+}
+
+function skipCurrentUpdate() {
+  const u = state.updateInfo || {};
+  const ver = u.latest_tag || (u.latest_version ? 'v' + u.latest_version : '');
+  if (ver) {
+    try { localStorage.setItem('studio_skipped_version', ver); } catch (_) {}
+  }
+  renderUpdatePill();
+  closeModal('update-scrim');
+  showToast(t('upd_skipped_toast'));
+}
+
+async function pollUpdateTask(taskId) {
+  try {
+    const data = await studioRequest(`/api/update/task?id=${encodeURIComponent(taskId)}`);
+    updTask = data.task;
+    renderUpdateModal();
+    if (updTask.status === 'running') {
+      setTimeout(() => pollUpdateTask(taskId), 450);
+    } else if (updTask.status === 'error') {
+      showToast(updTask.error || t('error'));
+    }
+  } catch (e) {
+    if (updTask) updTask.status = 'error';
+    renderUpdateModal();
+  }
+}
+
+async function startUpdateDownload() {
+  const ed = updSelectedEdition || state.bundledEdition || 'lite';
+  const mirror = (byId('upd-mirror') || {}).value || 'auto';
+  updTask = { edition: ed, status: 'running', progress: 2, message: t('upd_downloading') };
+  renderUpdateModal();
+  try {
+    const res = await studioRequest('/api/update/download', { edition: ed, mirror });
+    updTask = res.task || updTask;
+    renderUpdateModal();
+    pollUpdateTask(res.task_id);
+  } catch (e) {
+    updTask = { edition: ed, status: 'error', progress: 0, error: e.message };
+    renderUpdateModal();
+    showToast(e.message);
+  }
+}
+
+async function openUpdateDir() {
+  const dir = updTask && updTask.result && updTask.result.dir;
+  if (!dir) return;
+  try {
+    await studioRequest('/api/open-path', { path: dir });
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+function waitForRestartReload(expectedVersion) {
+  let attempts = 0;
+  const tick = async () => {
+    attempts++;
+    try {
+      const r = await fetch('/api/init', { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        if (attempts >= 2 || (expectedVersion && d.version === expectedVersion)) {
+          location.reload();
+          return;
+        }
+      }
+    } catch (_) {}
+    if (attempts < 40) setTimeout(tick, 1200);
+  };
+  setTimeout(tick, 1800);
+}
+
+async function applyDownloadedUpdate() {
+  if (!updTask || updTask.status !== 'done' || !updTask.id) return;
+  const applyBtn = byId('btn-upd-apply');
+  if (applyBtn) applyBtn.disabled = true;
+  try {
+    const targetVer = updTask.result && updTask.result.version;
+    await studioRequest('/api/update/apply', { task_id: updTask.id });
+    if (byId('upd-prog-msg')) byId('upd-prog-msg').textContent = t('upd_restarting');
+    showToast(t('upd_restarting'));
+    waitForRestartReload(targetVer);
+  } catch (e) {
+    if (applyBtn) applyBtn.disabled = false;
+    showToast(e.message);
+  }
 }
 
 async function applyPointsShopTryOn(item) {

@@ -38,6 +38,7 @@ Turn any local video, GIF, or static artwork into pixel-accurate Steam profile s
 
 - **Multi-Showcase Vertical Waterfall (`--waterfall-rows N`)**: Splits tall vertical art/video across `N` stacked Steam showcases while subtracting the exact Steam header/margin gap (`--waterfall-gap 66`).
 - **WYSIWYG Slice Guide + Real Steam Background Backdrop**: Drag crop focal point in normal mode, or load your live Steam profile background + frosted glass right behind the draggable cutout subject in cutout mode.
+- **In-App Component Manager & Selective Self-Updater**: The ~27 MB Lite exe downloads and hot-loads FFmpeg / Playwright / ONNX Runtime / AI models inside the app; both Lite and Full include an in-app **Software Update Center** letting you pick Lite or Full, verify SHA256 against `SHA256SUMS.txt`, and restart-swap in one click.
 - **4-Language `i18n` UI & Showcase Slot Picker**: Built-in **Chinese, English, Japanese, and Russian** plus live Steam showcase slot listing & selection.
 
 ### 2. Robust Media Decoding, Parallel Encoding & Seamless Loops

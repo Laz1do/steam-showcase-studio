@@ -4,6 +4,11 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.12] - 2026-12-14
+
+### Added
+- **In-App Selective Version Updater (Lite & Full)**: Added a 4-language **Software Update Center** (`#update-scrim`) accessible from both the sidebar version button (`#btn-check-update`) and the new-version pill (`#update-pill`). Users can freely choose whether to update, ignore a specific version, pick **Lite (~27 MB)** or **Full (~122 MB)** (including switching between Lite and Full!), choose download mirrors (`gh-proxy` → `ghfast` → GitHub direct), verify **SHA256** against official `SHA256SUMS.txt` + PE header, and click **Restart & Apply** to atomically replace and relaunch the `.exe` via a UTF-8-BOM PowerShell helper with `.old.bak` rollback protection.
+
 ## [1.0.11] - 2026-12-13
 
 ### Added

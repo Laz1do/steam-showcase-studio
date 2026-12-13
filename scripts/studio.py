@@ -59,13 +59,19 @@ from core.runtime_manager import (
     COMPONENT_IDS,
     ensure_runtime_paths,
     get_all_components_status,
+    get_bundled_edition,
     get_component_status,
     install_component,
     is_playwright_available,
 )
 from core.steam_bg_resolver import is_steam_bg_page_url, resolve_steam_bg_url
 from core.steam_qr_auth import begin_qr_login, finalize_qr_tokens_to_cookies, poll_qr_login
-from core.update_check import check_for_update
+from core.update_check import (
+    can_self_update_exe,
+    check_for_update,
+    download_release_update,
+    launch_windows_self_update,
+)
 from core.upscaler import is_sr_model_available
 from core.uploader import (
     check_steam_session,
@@ -106,7 +112,18 @@ SHOP_THUMB_CACHE: Dict[str, tuple[str, bytes]] = {}
 SHOP_THUMB_LOCK = threading.Lock()
 COMP_TASKS: Dict[str, Dict[str, Any]] = {}
 COMP_LOCK = threading.Lock()
+UPDATE_TASKS: Dict[str, Dict[str, Any]] = {}
+UPDATE_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
+
+
+def _schedule_self_exit(delay_sec: float = 0.6) -> None:
+    """Exit the current process cleanly after flushing the HTTP response so the updater can swap the exe."""
+    def _do_exit() -> None:
+        time.sleep(delay_sec)
+        os._exit(0)
+
+    threading.Thread(target=_do_exit, daemon=True).start()
 STEAM_LOCK = threading.Lock()
 QR_LOCK = threading.Lock()
 STEAM_LOGIN_CANCEL = threading.Event()
@@ -924,11 +941,15 @@ class StudioHandler(BaseHTTPRequestHandler):
             steam_state = read_cached_steam_session()
             ai_rt = is_onnxruntime_available()
             pw_ok = is_playwright_available()
+            bundled_ed = get_bundled_edition()
             comps = get_all_components_status()
             ffmpeg_ok = any(c["id"] == "ffmpeg" and c["installed"] for c in comps)
             self._send_json({
                 "version": __version__,
                 "edition": "full" if ai_rt else "lite",
+                "bundled_edition": bundled_ed,
+                "is_frozen": bool(getattr(sys, "frozen", False)),
+                "can_self_update": can_self_update_exe(),
                 "ai_runtime": ai_rt,
                 "ffmpeg": ffmpeg_ok,
                 "playwright": pw_ok,
@@ -985,6 +1006,17 @@ class StudioHandler(BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             force_chk = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")
             self._send_json(check_for_update(current_version=__version__, force=force_chk))
+            return
+
+        if parsed.path == "/api/update/task":
+            qs = parse_qs(parsed.query)
+            tid = (qs.get("id") or [""])[0].strip()
+            with UPDATE_LOCK:
+                task = dict(UPDATE_TASKS[tid]) if tid in UPDATE_TASKS else None
+            if not task:
+                self._send_json({"error": "更新下载任务不存在"}, 404)
+                return
+            self._send_json({"task": task})
             return
 
         if parsed.path == "/api/steam/qr/poll":
@@ -1435,6 +1467,94 @@ class StudioHandler(BaseHTTPRequestHandler):
 
             threading.Thread(target=_run_install, daemon=True).start()
             self._send_json({"ok": True, "task_id": tid, "task": dict(task)})
+            return
+
+        if parsed.path == "/api/update/download":
+            try:
+                data = json.loads(body.decode("utf-8")) if body else {}
+            except Exception:
+                self._send_json({"error": "无效的 JSON 请求体"}, 400)
+                return
+            edition = str(data.get("edition") or get_bundled_edition()).strip().lower()
+            mirror = str(data.get("mirror") or "auto").strip().lower()
+            if edition not in ("lite", "full"):
+                self._send_json({"error": f"不支持的更新版本: {edition}"}, 400)
+                return
+            if mirror not in ("auto", "gh-proxy", "ghfast", "github"):
+                mirror = "auto"
+
+            with UPDATE_LOCK:
+                for existing in UPDATE_TASKS.values():
+                    if existing.get("status") == "running":
+                        self._send_json({"ok": True, "task_id": existing["id"], "task": dict(existing)})
+                        return
+                tid = uuid.uuid4().hex[:10]
+                task = {
+                    "id": tid,
+                    "edition": edition,
+                    "mirror": mirror,
+                    "status": "running",
+                    "progress": 1,
+                    "message": "正在准备下载新版本…",
+                    "error": None,
+                    "result": None,
+                }
+                UPDATE_TASKS[tid] = task
+
+            def _run_update_dl() -> None:
+                def _cb(pct: int, msg: str) -> None:
+                    with UPDATE_LOCK:
+                        t_ref = UPDATE_TASKS.get(tid)
+                        if t_ref is not None:
+                            t_ref["progress"] = max(0, min(100, int(pct)))
+                            t_ref["message"] = str(msg)
+
+                try:
+                    res = download_release_update(edition=edition, mirror=mirror, progress_cb=_cb)
+                    if res.get("dir"):
+                        register_allowed_dir(Path(res["dir"]))
+                    with UPDATE_LOCK:
+                        t_ref = UPDATE_TASKS.get(tid)
+                        if t_ref is not None:
+                            t_ref["status"] = "done"
+                            t_ref["progress"] = 100
+                            t_ref["message"] = "新版本下载并校验完成"
+                            t_ref["result"] = res
+                except Exception as exc:
+                    with UPDATE_LOCK:
+                        t_ref = UPDATE_TASKS.get(tid)
+                        if t_ref is not None:
+                            t_ref["status"] = "error"
+                            t_ref["error"] = str(exc)
+                            t_ref["message"] = str(exc)
+
+            threading.Thread(target=_run_update_dl, daemon=True).start()
+            self._send_json({"ok": True, "task_id": tid, "task": dict(task)})
+            return
+
+        if parsed.path == "/api/update/apply":
+            if _has_running_job():
+                self._send_json({"error": "当前有展柜任务正在执行，请等待完成后再重启更新"}, 409)
+                return
+            try:
+                data = json.loads(body.decode("utf-8")) if body else {}
+            except Exception:
+                self._send_json({"error": "无效的 JSON 请求体"}, 400)
+                return
+            tid = str(data.get("task_id") or "").strip()
+            with UPDATE_LOCK:
+                task = dict(UPDATE_TASKS[tid]) if tid in UPDATE_TASKS else None
+            if not task or task.get("status") != "done" or not isinstance(task.get("result"), dict):
+                self._send_json({"error": "请先完成新版本下载与校验后再应用更新"}, 400)
+                return
+            res = task["result"]
+            try:
+                applied = launch_windows_self_update(Path(res["path"]), str(res.get("edition") or ""))
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, 400)
+                return
+            self._send_json(applied)
+            _schedule_self_exit(0.6)
             return
 
         if parsed.path == "/api/steam/qr/start":

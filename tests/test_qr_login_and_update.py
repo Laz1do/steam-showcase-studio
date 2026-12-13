@@ -232,15 +232,198 @@ class TestSteamQrAndUpdateCheck(unittest.TestCase):
                 "latest_version": "1.0.4",
                 "latest_tag": "v1.0.4",
                 "release_url": "https://github.com/Laz1do/steam-showcase-studio/releases/tag/v1.0.4",
+                "bundled_edition": "lite",
+                "can_self_update": True,
+                "assets": {
+                    "lite": {
+                        "edition": "lite",
+                        "name": "SteamShowcaseStudio-win64-lite.exe",
+                        "size_bytes": 28_000_000,
+                        "size_mb": 26.7,
+                        "download_url": "https://github.com/Laz1do/steam-showcase-studio/releases/download/v1.0.4/SteamShowcaseStudio-win64-lite.exe",
+                    },
+                },
             }
             with mock.patch.object(studio, "check_for_update", return_value=fake_upd):
                 with urllib.request.urlopen(f"{base}/api/update-check", timeout=5) as r3:
                     d3 = json.loads(r3.read().decode("utf-8"))
             self.assertTrue(d3["available"])
             self.assertEqual(d3["latest_tag"], "v1.0.4")
+
+            # 4. /api/update/download & /api/update/apply enforce CSRF and run end-to-end
+            for ep in ("/api/update/download", "/api/update/apply"):
+                req_bad = urllib.request.Request(
+                    f"{base}{ep}",
+                    data=b"{}",
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx_u:
+                    urllib.request.urlopen(req_bad, timeout=5)
+                self.assertEqual(ctx_u.exception.code, 403)
+
+            fake_dl_res = {
+                "ok": True,
+                "path": str(Path.home() / ".steam-showcase" / "updates" / "v1.0.4" / "SteamShowcaseStudio-win64-lite.exe"),
+                "dir": str(Path.home() / ".steam-showcase" / "updates" / "v1.0.4"),
+                "asset_name": "SteamShowcaseStudio-win64-lite.exe",
+                "version": "1.0.4",
+                "tag": "v1.0.4",
+                "edition": "lite",
+                "same_edition": True,
+                "sha256": "a" * 64,
+                "size_mb": 27.4,
+                "can_self_update": True,
+                "can_replace": True,
+                "target_path": "C:\\app\\SteamShowcaseStudio-win64-lite.exe",
+            }
+            with (
+                mock.patch.object(studio, "download_release_update", return_value=fake_dl_res),
+                mock.patch.object(studio, "launch_windows_self_update", return_value={"ok": True, "restarting": True}) as m_apply,
+                mock.patch.object(studio, "_schedule_self_exit") as m_exit,
+            ):
+                req_dl = urllib.request.Request(
+                    f"{base}/api/update/download",
+                    data=json.dumps({"edition": "lite", "mirror": "auto"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json", "X-Studio-Token": studio.STUDIO_TOKEN},
+                )
+                with urllib.request.urlopen(req_dl, timeout=5) as r_dl:
+                    dl_start = json.loads(r_dl.read().decode("utf-8"))
+                self.assertTrue(dl_start["ok"])
+                tid = dl_start["task_id"]
+
+                import time as _time
+                final = None
+                for _ in range(30):
+                    with urllib.request.urlopen(f"{base}/api/update/task?id={tid}", timeout=5) as r_t:
+                        final = json.loads(r_t.read().decode("utf-8"))
+                    if final["task"]["status"] in ("done", "error"):
+                        break
+                    _time.sleep(0.05)
+                self.assertEqual(final["task"]["status"], "done")
+                self.assertEqual(final["task"]["result"]["edition"], "lite")
+
+                req_ap = urllib.request.Request(
+                    f"{base}/api/update/apply",
+                    data=json.dumps({"task_id": tid}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json", "X-Studio-Token": studio.STUDIO_TOKEN},
+                )
+                with urllib.request.urlopen(req_ap, timeout=5) as r_ap:
+                    ap_res = json.loads(r_ap.read().decode("utf-8"))
+                self.assertTrue(ap_res["restarting"])
+                m_apply.assert_called_once()
+                m_exit.assert_called_once()
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_release_assets_sha256_verification_and_ps1_script(self) -> None:
+        import hashlib
+        import tempfile
+
+        # Verify asset extraction blocks untrusted third-party URLs
+        raw_assets = [
+            {
+                "name": "SteamShowcaseStudio-win64-lite.exe",
+                "size": 28_700_000,
+                "browser_download_url": "https://github.com/Laz1do/steam-showcase-studio/releases/download/v1.0.12/SteamShowcaseStudio-win64-lite.exe",
+            },
+            {
+                "name": "SteamShowcaseStudio-win64.exe",
+                "size": 127_000_000,
+                "browser_download_url": "https://evil.example.com/SteamShowcaseStudio-win64.exe",
+            },
+            {
+                "name": "SHA256SUMS.txt",
+                "size": 200,
+                "browser_download_url": "https://github.com/Laz1do/steam-showcase-studio/releases/download/v1.0.12/SHA256SUMS.txt",
+            },
+        ]
+        assets, sums_url = update_check._extract_release_assets(raw_assets)
+        self.assertIn("lite", assets)
+        self.assertNotIn("full", assets)  # Evil URL rejected!
+        self.assertIsNotNone(sums_url)
+
+        # Verify SHA256SUMS parser
+        parsed = update_check.parse_sha256sums(
+            f"{'a' * 64}  SteamShowcaseStudio-win64.exe\n{'b' * 64} *SteamShowcaseStudio-win64-lite.exe\n"
+        )
+        self.assertEqual(parsed["SteamShowcaseStudio-win64.exe"], "a" * 64)
+        self.assertEqual(parsed["SteamShowcaseStudio-win64-lite.exe"], "b" * 64)
+
+        # Verify mirror fallback on corrupt HTML -> valid PE + SHA256 match
+        good_payload = b"MZ" + (b"\x90" * 1024)
+        good_sha = hashlib.sha256(good_payload).hexdigest()
+        rel_info = {
+            "checked": True,
+            "available": True,
+            "latest_version": "1.0.12",
+            "latest_tag": "v1.0.12",
+            "assets": {
+                "lite": {
+                    "edition": "lite",
+                    "name": "SteamShowcaseStudio-win64-lite.exe",
+                    "size_bytes": len(good_payload),
+                    "size_mb": 0.01,
+                    "download_url": "https://github.com/Laz1do/steam-showcase-studio/releases/download/v1.0.12/SteamShowcaseStudio-win64-lite.exe",
+                }
+            },
+            "checksums_url": "https://github.com/Laz1do/steam-showcase-studio/releases/download/v1.0.12/SHA256SUMS.txt",
+        }
+
+        class _StreamResp:
+            def __init__(self, data: bytes, text: str = "") -> None:
+                self._data = data
+                self.text = text
+                self.headers = {"Content-Length": str(len(data))}
+
+            def raise_for_status(self) -> None:
+                pass
+
+            def iter_content(self, chunk_size: int = 65536):
+                yield self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        calls = []
+
+        def _fake_get(url, **kwargs):
+            calls.append(url)
+            if url.endswith("SHA256SUMS.txt"):
+                return _StreamResp(b"", text=f"{good_sha}  SteamShowcaseStudio-win64-lite.exe\n")
+            if "gh-proxy.com" in url:
+                return _StreamResp(b"<html>blocked</html>")
+            return _StreamResp(good_payload)
+
+        with tempfile.TemporaryDirectory() as td:
+            with (
+                mock.patch.object(update_check, "get_updates_dir", return_value=Path(td)),
+                mock.patch.object(update_check, "MIN_EXE_BYTES", 100),
+                mock.patch("core.update_check.requests.get", side_effect=_fake_get),
+            ):
+                res = update_check.download_release_update(edition="lite", mirror="auto", release_info=rel_info)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["sha256"], good_sha)
+            self.assertTrue(Path(res["path"]).is_file())
+            self.assertGreaterEqual(len(calls), 3)  # SHA256 + failed gh-proxy + succeeded ghfast
+
+        # Verify PS1 helper safely quotes apostrophes & Unicode paths + includes rollback
+        ps1 = update_check._build_windows_updater_ps1(
+            12345,
+            Path("C:/Users/小明's/new.exe"),
+            Path("C:/Users/小明's/SteamShowcaseStudio-win64-lite.exe"),
+            Path("C:/Users/小明's"),
+        )
+        self.assertIn("小明''s", ps1)
+        self.assertIn("Wait-Process -Id $oldPid", ps1)
+        self.assertIn(".old.bak", ps1)
+        self.assertIn("Start-Process -FilePath $targetExe", ps1)
 
 
 if __name__ == "__main__":

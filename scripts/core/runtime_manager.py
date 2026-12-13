@@ -65,6 +65,21 @@ def _app_root() -> Path:
     )
 
 
+def get_bundled_edition() -> str:
+    """Return the edition of the running binary (`full` or `lite`), unaffected by runtime downloads."""
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass and (Path(meipass) / "onnxruntime").exists():
+            return "full"
+        exe_low = Path(sys.executable).name.lower()
+        if "lite" in exe_low:
+            return "lite"
+        return "lite"
+    from .ai_cutout import is_onnxruntime_available
+
+    return "full" if is_onnxruntime_available() else "lite"
+
+
 def ensure_runtime_paths() -> Path:
     """Add `~/.steam-showcase/runtime/pyXY` to `sys.path` and register Windows DLL dirs if present."""
     rt_dir = get_runtime_dir()
