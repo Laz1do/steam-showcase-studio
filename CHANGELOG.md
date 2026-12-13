@@ -4,6 +4,13 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.13] - 2026-12-14
+
+### Fixed
+- **4-Panel Guide Showcase Official Upload & Equip (`editguide/?appid=753`)**: Fixed `guide` mode still calling legacy `edititem/767/3/` with `file_type=9` (which Valve's `wg_hmac` ignored, coercing all 4 panels into Artwork). `guide` now creates 4 real Steam Guides via official `editguide/?appid=753` (`file_type=9`, auto-section + public publish), tightens encoding & preflight cap to Steam Guide's real **2 MB** limit, and writes both `[publishedfileid]` and `[appid]="753"` when equipping **My Guides Showcase (`type=16`)**.
+- **Screenshot Showcase Anti-Misupload Guard & Local Steam Screenshot Library Importer (`core/steam_screenshots.py`)**: Stopped `screenshot` mode from calling legacy `edititem/767/3/` with `file_type=5` (which Valve's `wg_hmac` ignored, mis-filing screenshots into Artwork/Featured Artwork). Static PNG/JPG screenshots now import directly into the local Steam Desktop Client Screenshot Library (`userdata/<AccountID>/760/remote/<AppID>/screenshots/` + `thumbnails/` + `screenshots.vdf` with `.bak` backup) for genuine `file_type=5` upload via Steam Client; animated GIF screenshots are blocked before upload with one-click shortcuts to switch to **Artwork Showcase** (same 506+100 layout) or **Static Mode**.
+- **Workshop Showcase Anti-Misupload Guard**: Stopped `workshop` mode from running legacy `480/0` injection on `edititem/767/3/` (which Valve's `wg_hmac` ignored, polluting Artwork with 5 un-equippable pieces); preserves full local 5-panel anti-crop export with clear 4-language workbench UI guidance.
+
 ## [1.0.12] - 2026-12-14
 
 ### Added

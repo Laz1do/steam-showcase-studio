@@ -83,10 +83,11 @@ def generate_preview_html(
         )
     )
 
+    limit_lbl = "2MB" if spec.key == "guide" else "5MB"
     rows_html = []
     for r in results:
         status_cls = "ok" if r.within_limit else "warn"
-        status_txt = "PASS ≤5MB" if r.within_limit else "OVER 5MB!"
+        status_txt = f"PASS ≤{limit_lbl}" if r.within_limit else f"OVER {limit_lbl}!"
         patch_txt = "0x21 已修补" if r.tail_patched else "0x3B 未修补"
         if r.workshop_height_patched:
             patch_txt += " + 高度回写"
@@ -604,7 +605,7 @@ function copyText(id, btn) {{
     for r in results:
         guide_lines.append(
             f"- {r.path.name}: {r.width}x{r.height}, {r.frame_count}帧 @ {r.fps}fps, "
-            f"{r.colors}色, {r.size_mb:.2f}MB ({'OK' if r.within_limit else 'EXCEEDS 5MB'}), "
+            f"{r.colors}色, {r.size_mb:.2f}MB ({'OK' if r.within_limit else f'EXCEEDS {limit_lbl}'}), "
             f"tail={'0x21' if r.tail_patched else '0x3B'}"
         )
     guide_lines += ["", "[操作步骤]"] + [f"{i + 1}. {n}" for i, n in enumerate(spec.upload_notes_zh)]

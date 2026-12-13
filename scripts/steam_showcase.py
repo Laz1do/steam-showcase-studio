@@ -243,7 +243,8 @@ def _encode_panels(rows, spec, is_static_export, target_fps, exact_loop_seconds,
         if res.fps == 0.0 and res.frame_count == 1:
             print(f"  -> {res.path.name}: {res.width}x{res.height}, 静态 {res.dither}, {res.size_mb:.2f} MB [OK]")
         else:
-            status = "OK" if res.within_limit else "OVER 5MB!"
+            limit_lbl = "OVER 2MB!" if spec.key == "guide" else "OVER 5MB!"
+            status = "OK" if res.within_limit else limit_lbl
             print(
                 f"  -> {res.path.name}: {res.width}x{res.height}, {res.frame_count}帧 @ {res.fps}fps, "
                 f"{res.colors}色, {res.size_mb:.2f} MB [{status}], tail={'0x21' if res.tail_patched else '0x3B'}"
@@ -272,6 +273,9 @@ def cmd_build(args: argparse.Namespace) -> int:
         workshop_width=args.workshop_width,
         workshop_pad=args.workshop_pad,
     )
+    if spec.key == "guide":
+        # Steam official Guide branding image hard limit is 2 MB (2,097,152 bytes)
+        args.target_mb = min(float(args.target_mb), 1.95)
 
     effect_names = [] if args.static else [e.strip() for e in (args.effect or "").split(",") if e.strip()]
     custom_effects = [] if args.static else (args.custom_effect or [])
@@ -1161,6 +1165,10 @@ def _classify_error(exc: BaseException) -> Tuple[str, str]:
         return "FFMPEG_MISSING", msg
     if "[PLAYWRIGHT_MISSING]" in msg:
         return "PLAYWRIGHT_MISSING", msg
+    if "[SCREENSHOT_WEB_BLOCKED]" in msg:
+        return "SCREENSHOT_WEB_BLOCKED", msg
+    if "[WORKSHOP_WEB_BLOCKED]" in msg:
+        return "WORKSHOP_WEB_BLOCKED", msg
     if "[AI_RUNTIME_UNAVAILABLE]" in msg:
         return "AI_RUNTIME_UNAVAILABLE", msg
     if "[MODEL_NOT_DOWNLOADED]" in msg or "[SR_MODEL_NOT_DOWNLOADED]" in msg:

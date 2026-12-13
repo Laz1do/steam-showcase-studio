@@ -367,16 +367,18 @@ def _wait_for_guide_form(page, login_timeout_sec: int = 240, headless: bool = Fa
     raise TimeoutError(f"等待 Steam 指南创建页超时（>{login_timeout_sec}秒）。请登录后重试。")
 
 
-def _upload_vinyl_guide(
+def _upload_steam_guide(
     page,
     gif_path: Path,
     custom_title: Optional[str] = None,
     description: Optional[str] = None,
+    auto_favorite: bool = True,
     upload_timeout_sec: int = 90,
     headless: bool = False,
 ) -> Dict[str, str]:
-    """Create a real Steam Community Guide via `editguide/?appid=753` (file_type=9, <=2MB branding GIF),
-    add a minimal content section if required, publish it publicly, and favorite it for Showcase type 15."""
+    """Create a real Steam Community Guide via `editguide/?appid=753` (file_type=9, <=2MB branding image),
+    add a minimal content section via `setguidesubsection`, publish it publicly, and optionally favorite it
+    for Favorite Guide Showcase (`type=15`, used by `vinyl`)."""
     if gif_path.stat().st_size > STEAM_GUIDE_MAX_BYTES:
         raise ValueError(
             f"Steam 指南封面不能超过 2 MB: {gif_path.name} ({gif_path.stat().st_size / 1048576:.2f} MB)"
@@ -384,13 +386,14 @@ def _upload_vinyl_guide(
 
     _wait_for_guide_form(page, headless=headless)
 
-    # 1. Attach record.gif as the official Guide branding image
+    # 1. Attach branding image (<= 2MB)
     file_input = page.locator('#SubmitGuideForm input[type="file"], input[name="file"]').first
     file_input.set_input_files(str(gif_path))
     time.sleep(1.0)
 
-    # 2. Fill title, player card description, ownership check, and category tag
-    guide_title = (custom_title or "").strip() or "♫"
+    # 2. Fill title, description, ownership check, and category tag
+    # Note: Steam Guide SubmitGuide() runs v_trim(title) >= 1; Braille blank U+2800 stays visually blank.
+    guide_title = (custom_title or "").strip() or ("\u2800" if not auto_favorite else "♫")
     guide_desc = (description or "").strip() or guide_title
     prep = page.evaluate(
         """({ title, desc }) => {
@@ -537,27 +540,48 @@ def _upload_vinyl_guide(
     except Exception as exc:
         print(f"  [指南发布提示] 自动发布步骤遇异常（可于指南页手动点发布）: {exc}", flush=True)
 
-    # 6. Visit guide filedetails page and auto-favorite so Favorite Guide Showcase (type=15) accepts it immediately
+    # 6. Optionally visit guide filedetails page and auto-favorite (required for Favorite Guide Showcase type=15)
     details_url = f"https://steamcommunity.com/sharedfiles/filedetails/?id={guide_id}"
-    try:
-        page.goto(details_url, wait_until="domcontentloaded", timeout=45000)
-        page.wait_for_timeout(1200)
-        fav_res = page.evaluate(
-            """() => {
-                const btn = document.getElementById('FavoriteItemBtn');
-                if (!btn) return 'no_btn';
-                if (btn.classList.contains('toggled')) return 'already_favorited';
-                btn.click();
-                return 'clicked';
-            }"""
-        )
-        if fav_res == "clicked":
+    if auto_favorite:
+        try:
+            page.goto(details_url, wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1200)
-        print(f"  [自动收藏黑胶指南] status={fav_res}", flush=True)
-    except Exception as exc:
-        print(f"  [自动收藏提示] 收藏按钮点击跳过: {exc}", flush=True)
+            fav_res = page.evaluate(
+                """() => {
+                    const btn = document.getElementById('FavoriteItemBtn');
+                    if (!btn) return 'no_btn';
+                    if (btn.classList.contains('toggled')) return 'already_favorited';
+                    btn.click();
+                    return 'clicked';
+                }"""
+            )
+            if fav_res == "clicked":
+                page.wait_for_timeout(1200)
+            print(f"  [自动收藏黑胶指南] status={fav_res}", flush=True)
+        except Exception as exc:
+            print(f"  [自动收藏提示] 收藏按钮点击跳过: {exc}", flush=True)
 
     return {"file": gif_path.name, "id": guide_id, "appid": STEAM_GUIDE_APP_ID, "url": details_url}
+
+
+def _upload_vinyl_guide(
+    page,
+    gif_path: Path,
+    custom_title: Optional[str] = None,
+    description: Optional[str] = None,
+    upload_timeout_sec: int = 90,
+    headless: bool = False,
+) -> Dict[str, str]:
+    """Backward-compatible wrapper for creating & favoriting a vinyl Steam Guide (`editguide/?appid=753`)."""
+    return _upload_steam_guide(
+        page,
+        gif_path=gif_path,
+        custom_title=custom_title,
+        description=description,
+        auto_favorite=True,
+        upload_timeout_sec=upload_timeout_sec,
+        headless=headless,
+    )
 
 
 def _upload_single_file(
@@ -570,17 +594,21 @@ def _upload_single_file(
     upload_timeout_sec: int = 90,
     headless: bool = False,
 ) -> Dict[str, str]:
-    """Upload one showcase GIF with exact Steam hidden-field overrides."""
+    """Upload one Artwork / Featured Artwork file via `edititem/767/3/` with long-artwork dimension override."""
+    if mode not in ("artwork", "featured"):
+        raise ValueError(
+            f"edititem/767/3/ 已被 Steam wg_hmac 锁定为艺术作品 (file_type=3)，拒绝在此接口上传 mode={mode}"
+        )
     _wait_for_upload_form(page, headless=headless)
 
-    # 1. Attach GIF file FIRST (Steam's onchange handler populates image_width/image_height)
+    # 1. Attach GIF/PNG file FIRST (Steam's onchange handler populates image_width/image_height)
     file_input = page.locator(STEAM_SELECTORS["upload_file_input"]).first
     file_input.set_input_files(str(gif_path))
     time.sleep(1.5)
 
-    # 2. Inject exact mode parameters, blank title, description (for vinyl Favorite Guide), and creator agreement
+    # 2. Inject long-artwork width/height override (not covered by wg_hmac), blank title, and creator agreement
     inject_result = page.evaluate(
-        """({ mode, blankTitle, customTitle, description }) => {
+        """({ blankTitle, customTitle, description }) => {
             const titleEl = document.getElementById('title') || document.querySelector('[name="title"]');
             if (titleEl) {
                 if (customTitle && customTitle.trim()) {
@@ -598,38 +626,14 @@ def _upload_single_file(
             }
 
             const $J = window.$J || window.jQuery;
-            if (mode === 'workshop' || mode === 'guide') {
-                const appId = mode === 'guide' ? 767 : 480;
-                const fileType = mode === 'guide' ? 9 : 0;
-                if ($J) {
-                    $J('[name=consumer_app_id]').val(appId);
-                    $J('[name=file_type]').val(fileType);
-                    $J('[name=visibility]').val(0);
-                } else {
-                    const app = document.getElementsByName('consumer_app_id')[0];
-                    const ft = document.getElementsByName('file_type')[0];
-                    const vis = document.getElementsByName('visibility')[0];
-                    if (app) app.value = appId;
-                    if (ft) ft.value = fileType;
-                    if (vis) vis.value = 0;
-                }
+            if ($J) {
+                $J('#image_width').val(1000).attr('id', '');
+                $J('#image_height').val(1).attr('id', '');
             } else {
-                if ($J) {
-                    $J('#image_width').val(1000).attr('id', '');
-                    $J('#image_height').val(1).attr('id', '');
-                    if (mode === 'screenshot') {
-                        $J('[name=file_type]').val(5);
-                    }
-                } else {
-                    const w = document.getElementsByName('image_width')[0];
-                    const h = document.getElementsByName('image_height')[0];
-                    if (w) { w.value = 1000; w.removeAttribute('id'); }
-                    if (h) { h.value = 1; h.removeAttribute('id'); }
-                    if (mode === 'screenshot') {
-                        const ft = document.getElementsByName('file_type')[0];
-                        if (ft) ft.value = 5;
-                    }
-                }
+                const w = document.getElementsByName('image_width')[0];
+                const h = document.getElementsByName('image_height')[0];
+                if (w) { w.value = 1000; w.removeAttribute('id'); }
+                if (h) { h.value = 1; h.removeAttribute('id'); }
             }
 
             const agree = document.getElementById('agree_terms') || document.querySelector('input[name="agree_terms"]');
@@ -645,7 +649,7 @@ def _upload_single_file(
                 desc_len: description ? description.trim().length : 0,
             };
         }""",
-        {"mode": mode, "blankTitle": blank_title, "customTitle": custom_title, "description": description or ""},
+        {"blankTitle": blank_title, "customTitle": custom_title, "description": description or ""},
     )
     print(f"  [参数注入校验] {inject_result}", flush=True)
 
@@ -836,7 +840,10 @@ def _equip_on_page(
             slot_values[k] = str(item_ids[k]) if k < len(item_ids) else ""
     elif mode == "guide":
         for k in range(4):
-            slot_values[k] = str(item_ids[k]) if k < len(item_ids) else ""
+            val = str(item_ids[k]) if k < len(item_ids) else ""
+            slot_values[k] = val
+            if val:
+                extra_slot_fields[f"rgShowcaseConfig[{cfg_key}][{k}][appid]"] = STEAM_GUIDE_APP_ID
 
     # Populate Steam's exact hidden inputs `rgShowcaseConfig[<type>_<pid>][<slot>][publishedfileid]` (+ optional `[appid]`)
     apply_res = page.evaluate(
@@ -1207,12 +1214,52 @@ def upload_showcase_dir(
         files = sorted([p for p in out_dir.iterdir() if p.is_file() and p.suffix.lower() in (".gif", ".png", ".jpg") and not p.name.startswith("_") and not p.name.startswith("avatar")])
 
     if not files:
-        raise FileNotFoundError(f"目录中没有找到可上传的 GIF 文件: {out_dir}")
+        raise FileNotFoundError(f"目录中没有找到可上传的展柜文件: {out_dir}")
 
-    max_bytes = STEAM_GUIDE_MAX_BYTES if mode == "vinyl" else (5 * 1024 * 1024)
+    # Guard against Valve wg_hmac-patched legacy web uploads that would mis-file into Artwork
+    if mode == "workshop":
+        raise RuntimeError(
+            "[WORKSHOP_WEB_BLOCKED] Valve 已在 edititem/767/3/ 启用 wg_hmac 服务端签名，旧的网页创意工坊上传方式（480/0）已被服务端忽略并会误存为艺术作品。"
+            "为防止污染你的艺术作品画廊已自动拦截本次上传；5 格切片已完整保存在本地目录，如需一键上传并自动装柜请使用「艺术作品 / 精选艺术 / 指南展柜 4 格 / 黑胶唱片」。"
+        )
+
+    if mode == "screenshot":
+        from .steam_screenshots import import_showcase_to_steam_screenshots
+
+        has_gif = any(f.suffix.lower() == ".gif" for f in files)
+        if has_gif:
+            raise RuntimeError(
+                "[SCREENSHOT_WEB_BLOCKED] Valve 已通过 wg_hmac 服务端签名封堵了网页端将动态 GIF 伪装成截图（file_type=5）的接口，强行上传只会误传到「艺术作品 / 精选艺术作品」。"
+                "如需 506+100 双联动态图，请直接改选视觉完全一致的「艺术作品展柜」；如需真正装入「截图展柜」，请切为「静态展柜」以自动导入本机 Steam 截图库。"
+            )
+        cached = read_cached_steam_session(profile_dir)
+        sid_hint = None
+        prof_url = str(cached.get("profile_url") or "")
+        m_sid = re.search(r"/profiles/(\d{17})", prof_url)
+        if m_sid:
+            sid_hint = m_sid.group(1)
+        imp = import_showcase_to_steam_screenshots(files, steamid64_hint=sid_hint)
+        (out_dir / "screenshot_import.json").write_text(
+            json.dumps(imp, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        print(f"\n[本机 Steam 截图库导入成功 ✓] {imp['instructions']}", flush=True)
+        print(f"  截图目录: {imp['screenshots_dir']}", flush=True)
+        return [
+            {
+                "file": item["source"],
+                "id": f"local:{item['file']}",
+                "url": "",
+                "local_screenshot": item["path"],
+                "appid": imp["appid"],
+            }
+            for item in imp["imported"]
+        ]
+
+    is_guide_mode = mode in ("vinyl", "guide")
+    max_bytes = STEAM_GUIDE_MAX_BYTES if is_guide_mode else (5 * 1024 * 1024)
     for f in files:
         if f.stat().st_size > max_bytes:
-            limit_label = "2MB (Steam 指南封面)" if mode == "vinyl" else "5MB"
+            limit_label = "2MB (Steam 指南封面)" if is_guide_mode else "5MB"
             raise ValueError(f"文件超过 Steam {limit_label} 上限，无法上传: {f.name} ({f.stat().st_size / 1048576:.2f} MB)")
 
     auto_isolated = _is_isolated_windows_desktop()
@@ -1265,6 +1312,15 @@ def upload_showcase_dir(
                             gif_path=gif_path,
                             custom_title=custom_title,
                             description=description,
+                            headless=use_headless,
+                        )
+                    elif mode == "guide":
+                        res = _upload_steam_guide(
+                            page,
+                            gif_path=gif_path,
+                            custom_title=custom_title,
+                            description=description,
+                            auto_favorite=False,
                             headless=use_headless,
                         )
                     else:
@@ -1696,8 +1752,19 @@ def preflight_steam_upload(
             errors.append("未找到任何可上传的展柜切片文件")
             checks.append({"name": "files", "ok": False, "detail": "0 files found"})
         else:
-            limit_bytes = STEAM_GUIDE_MAX_BYTES if manifest_mode == "vinyl" else (5 * 1024 * 1024)
-            limit_mb = "2 MB" if manifest_mode == "vinyl" else "5 MB"
+            if manifest_mode == "workshop":
+                errors.append(
+                    "[WORKSHOP_WEB_BLOCKED] Steam 已通过 wg_hmac 封堵网页创意工坊（480/0）上传，请使用本地导出。"
+                )
+                checks.append({"name": "mode_support", "ok": False, "detail": "workshop web upload patched by Valve"})
+            elif manifest_mode == "screenshot" and any(f.suffix.lower() == ".gif" for f in files):
+                errors.append(
+                    "[SCREENSHOT_WEB_BLOCKED] Steam 已通过 wg_hmac 封堵网页动图截图（file_type=5）上传，动图请改用「艺术作品展柜」，截图展柜请切静态模式导入客户端截图库。"
+                )
+                checks.append({"name": "mode_support", "ok": False, "detail": "animated screenshot web upload patched by Valve"})
+            is_guide_mode = manifest_mode in ("vinyl", "guide")
+            limit_bytes = STEAM_GUIDE_MAX_BYTES if is_guide_mode else (5 * 1024 * 1024)
+            limit_mb = "2 MB" if is_guide_mode else "5 MB"
             oversized = [f for f in files if f.stat().st_size > limit_bytes]
             if oversized:
                 for f in oversized:

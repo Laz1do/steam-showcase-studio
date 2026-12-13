@@ -112,6 +112,15 @@ const labels = {
   upd_ready_manual:['SHA256 校验通过！新版本 .exe 已下载完毕，可点击「打开文件夹」直接运行或替换。','SHA256 verified! The new .exe is ready — click Open Folder to run or copy it.','SHA256 検証完了！フォルダを開いて新版 .exe を実行・置換できます。','SHA256 проверен! Новый .exe скачан — откройте папку для запуска или замены.'],
   upd_restarting:['正在应用新版本并重启，完成后将自动刷新页面…','Applying update and restarting… This page will reload automatically.','更新を適用して再起動中…完了後に自動で再読み込みします。','Применение обновления и перезапуск… Страница обновится автоматически.'],
   upd_source_hint:['源码模式：可下载新版 Windows .exe，或执行 pip install -U steam-showcase-studio','Source mode: download the Windows .exe or run pip install -U steam-showcase-studio','ソース実行中：Windows .exe 取得または pip install -U steam-showcase-studio','Режим исходников: скачайте .exe или выполните pip install -U steam-showcase-studio'],
+  anim_hint_guide:['指南展柜走 Steam 官方指南接口（editguide），动态单格上限 ≤2MB；静态输出无损 PNG','Guide Showcase uses Steam official editguide (file_type=9, ≤2MB per panel).','ガイドショーケースは公式 editguide（上限 2MB／枚）を使用します。','Витрина руководств использует официальный editguide (≤2 МБ на панель).'],
+  warn_workshop_web:['Steam 已在服务端封堵网页创意工坊（480/0）上传，强传会误存为艺术作品；本模式仅支持「仅本地生成」导出 5 格切片。','Valve patched web Workshop (480/0) uploads via wg_hmac (they default to Artwork). Workshop mode is local-export only.','Steam の仕様変更により Web からのワークショップ偽装アップロード（480/0）は無効です。ローカル出力のみ対応します。','Steam закрыл веб-загрузку мастерской (480/0) через wg_hmac. Доступен только локальный экспорт.'],
+  warn_screenshot_gif:['Steam 已在服务端封堵网页动图截图（file_type=5），强传会误入艺术作品/精选；双联动图请改选「艺术作品展柜」，真截图展柜请切「静态展柜」。','Valve patched web animated screenshot (file_type=5) uploads via wg_hmac. Use Artwork Showcase for 506+100 animated GIFs, or Static mode for real Steam Screenshots.','Steam の仕様変更により動画 GIF のスクリーンショット偽装はアートワーク扱いになります。動画はアートワーク、真のスクリーンショットは静止画をご利用ください。','Steam заблокировал веб-загрузку GIF как скриншотов (file_type=5). Для GIF выберите «Иллюстрации», для скриншотов — статический режим.'],
+  info_screenshot_static:['静态图将自动导入本机 Steam 截图库（userdata/760），随后在 Steam 客户端「查看 → 截图」点击上传即可 100% 装进截图展柜。','Static images will be imported directly into your local Steam Screenshot Library — click Upload in Steam (View → Screenshots) to equip cleanly.','静止画はローカル Steam スクリーンショット庫へ自動登録されます。Steam「表示 → スクリーンショット」からアップロードして配置してください。','Статичные изображения будут добавлены в локальную библиотеку Steam — откройте «Вид → Скриншоты» в Steam и нажмите «Загрузить».'],
+  info_guide_official:['指南展柜已切换为 Steam 官方指南创建页（editguide，≤2MB），自动创建 4 篇公开指南并装配到「我的指南」。','Guide Showcase uploads 4 real Steam Guides via official editguide (≤2MB) and auto-equips My Guides Showcase.','公式 editguide（≤2MB）で 4 件の公開ガイドを作成し、「マイガイド」へ自動配置します。','Создаёт 4 настоящих руководства через официальный editguide (≤2 МБ) и устанавливает в «Мои руководства».'],
+  btn_switch_artwork:['改用艺术作品展柜','Use Artwork Showcase','アートワークへ切替','Перейти в Иллюстрации'],
+  btn_switch_static:['切到静态展柜','Switch to Static','静止画へ切替','Статический режим'],
+  ss_import_done:['已导入本机 Steam 截图库（请在 Steam 客户端点击上传）','Imported to Local Steam Screenshots (Upload in Steam Client)','Steam ライブラリへ登録済（Steam でアップロード）','Добавлено в скриншоты Steam (загрузите в клиенте)'],
+  btn_open_ss_dir:['打开 Steam 截图目录','Open Steam Screenshots','Steam フォルダを開く','Папка скриншотов Steam'],
   trim:['入点 / 出点','In / out','開始・終了','Начало / конец'],
   draftPreview:['预览成品','Render preview','プレビュー','Просмотр'],
   autoPreview:['自动更新','Auto update','自動更新','Авто'],
@@ -374,7 +383,7 @@ async function refreshJobs() {
     label.title=job.out_dir;
     const detail=document.createElement('small');
     detail.textContent=t(job.status)+' · '+job.progress+'% · '+t(job.deploy==='local'?'dep_local':job.deploy==='upload'?'dep_upload':'dep_equip');
-    if(job.status==='error' && job.over_limit) detail.textContent+=' · '+t(job.manifest?.mode==='vinyl'?'reduce2mb':'reduce');
+    if(job.status==='error' && job.over_limit) detail.textContent+=' · '+t((job.manifest?.mode==='vinyl'||job.manifest?.mode==='guide')?'reduce2mb':'reduce');
     label.append(detail);
     row.append(label);
     const add=(key,fn)=>{
@@ -705,6 +714,63 @@ function applyEditionUI() {
   }
   if (byId('comp-scrim')?.classList.contains('open')) renderComponentsList(compFocusId);
   if (byId('update-scrim')?.classList.contains('open')) renderUpdateModal();
+  if (typeof syncDeployAvailability === 'function') syncDeployAvailability();
+}
+
+function syncDeployAvailability() {
+  const notice = byId('deploy-mode-notice');
+  const nText = byId('deploy-mode-notice-text');
+  const nActs = byId('deploy-mode-notice-acts');
+  const animHint = byId('anim-hint');
+  if (animHint && state.mode !== 'vinyl') {
+    animHint.textContent = state.anim === 'static'
+      ? t('anim_hint_st')
+      : (state.mode === 'guide' ? t('anim_hint_guide') : t('anim_hint_dyn'));
+  }
+
+  const blockUpload = state.mode === 'workshop' || (state.mode === 'screenshot' && state.anim !== 'static');
+  document.querySelectorAll('#deploy-seg .seg-btn').forEach(btn => {
+    const isUp = btn.dataset.val !== 'local';
+    btn.disabled = blockUpload && isUp;
+    btn.style.opacity = (blockUpload && isUp) ? '0.45' : '';
+  });
+  if (blockUpload && state.deploy !== 'local') {
+    const localBtn = document.querySelector('#deploy-seg .seg-btn[data-val="local"]');
+    if (localBtn) localBtn.click();
+  }
+
+  if (!notice || !nText || !nActs) return;
+  nActs.textContent = '';
+  notice.classList.remove('info');
+
+  if (state.mode === 'workshop') {
+    notice.hidden = false;
+    nText.textContent = t('warn_workshop_web');
+  } else if (state.mode === 'screenshot' && state.anim !== 'static') {
+    notice.hidden = false;
+    nText.textContent = t('warn_screenshot_gif');
+    const bArt = document.createElement('button');
+    bArt.type = 'button';
+    bArt.className = 'btn btn-secondary btn-compact';
+    bArt.textContent = t('btn_switch_artwork');
+    bArt.onclick = () => selectMode('artwork');
+    const bSt = document.createElement('button');
+    bSt.type = 'button';
+    bSt.className = 'btn btn-secondary btn-compact';
+    bSt.textContent = t('btn_switch_static');
+    bSt.onclick = () => document.querySelector('#anim-seg .seg-btn[data-val="static"]')?.click();
+    nActs.append(bArt, bSt);
+  } else if (state.mode === 'screenshot' && state.anim === 'static') {
+    notice.hidden = false;
+    notice.classList.add('info');
+    nText.textContent = t('info_screenshot_static');
+  } else if (state.mode === 'guide') {
+    notice.hidden = false;
+    notice.classList.add('info');
+    nText.textContent = t('info_guide_official');
+  } else {
+    notice.hidden = true;
+  }
 }
 
 let updSelectedEdition = null;

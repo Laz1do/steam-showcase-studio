@@ -35,7 +35,8 @@ class EncodeResult:
 
     @property
     def within_limit(self) -> bool:
-        return self.size_bytes <= 5 * 1024 * 1024
+        hard_limit = 2 * 1024 * 1024 if self.target_bytes <= 2 * 1024 * 1024 else 5 * 1024 * 1024
+        return self.size_bytes <= hard_limit
 
 
 def bresenham_centisecond_delays(n_frames: int, total_seconds: float) -> List[int]:

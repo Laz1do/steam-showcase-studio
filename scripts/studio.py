@@ -705,7 +705,8 @@ DRAFTS = STAGING_DIR.parent / "drafts"
 def _artifacts(job):
     folder = Path(job["out_dir"])
     for name, key in (("manifest", "manifest"), ("uploaded_items", "uploaded"),
-                      ("upload_pending", "partial"), ("equipped_result", "equipped")):
+                      ("upload_pending", "partial"), ("equipped_result", "equipped"),
+                      ("screenshot_import", "screenshot_import")):
         path = folder / (name + ".json")
         if path.is_file():
             try:
@@ -714,8 +715,17 @@ def _artifacts(job):
                 job.pop(key, None)
         else:
             job.pop(key, None)
-    files = (job.get("manifest") or {}).get("files", [])
-    job["over_limit"] = any(not f.get("within_5mb", True) for f in files)
+    if isinstance(job.get("screenshot_import"), dict) and job["screenshot_import"].get("screenshots_dir"):
+        ss_dir = Path(job["screenshot_import"]["screenshots_dir"])
+        if ss_dir.is_dir():
+            register_allowed_dir(ss_dir)
+    mf = job.get("manifest") or {}
+    files = mf.get("files", [])
+    is_guide = mf.get("mode") in ("vinyl", "guide")
+    job["over_limit"] = any(
+        (not f.get("within_5mb", True)) or (is_guide and float(f.get("size_mb") or 0) > 2.0)
+        for f in files
+    )
 
 
 def _save_history():

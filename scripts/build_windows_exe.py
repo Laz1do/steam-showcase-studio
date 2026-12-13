@@ -237,6 +237,8 @@ def build_pyinstaller_cmd(variant: str, ico_path: Path) -> tuple[List[str], str]
         "--hidden-import",
         "core.steam_qr_auth",
         "--hidden-import",
+        "core.steam_screenshots",
+        "--hidden-import",
         "core.update_check",
         "--hidden-import",
         "core.uploader",

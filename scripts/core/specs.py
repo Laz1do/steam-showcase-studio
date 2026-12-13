@@ -10,8 +10,11 @@ from typing import Any, Dict, List, Optional, Tuple
 # Default target leaves a small safety margin for multipart overhead.
 STEAM_HARD_LIMIT_BYTES = 5 * 1024 * 1024
 DEFAULT_TARGET_MB = 4.90
+STEAM_GUIDE_HARD_LIMIT_BYTES = 2 * 1024 * 1024
+GUIDE_TARGET_MB = 1.95
 
 STEAM_UPLOAD_URL = "https://steamcommunity.com/sharedfiles/edititem/767/3/"
+STEAM_GUIDE_UPLOAD_URL = "https://steamcommunity.com/sharedfiles/editguide/?appid=753"
 
 # Live Valve profilev2.css layout constants (100% zoom, standard desktop layout):
 # - .profile_animated_background > video { width: 1920px; left: 50%; transform: translateX(-50%); }
@@ -126,8 +129,9 @@ SHOWCASE_SPECS: Dict[str, ShowcaseSpec] = {
             'document.getElementsByName("file_type")[0].value=5;'
         ),
         upload_notes_zh=(
-            "同样从艺术作品上传页进入，但控制台代码会通过 file_type=5 将其伪装为截图。",
-            "主图和侧边图都需执行代码上传，之后在“屏幕截图展柜”中依次装备。",
+            "【重要】Valve 已在 edititem/767/3/ 启用 wg_hmac 服务端签名锁死 file_type=3，网页端无法再通过 F12 把动图伪装成截图（强传只会落入艺术作品）。",
+            "静态图（PNG/JPG）支持通过本工具自动导入本机 Steam 客户端截图库（userdata/<账号>/760/remote/<AppID>/screenshots/），在 Steam「查看 → 截图」点击上传即可 100% 装入截图展柜。",
+            "如需 506+100 双联动态 GIF 展柜，请直接选用尺寸完全一致的「艺术作品展柜」一键上传并自动装柜。",
         ),
     ),
     "workshop": ShowcaseSpec(
@@ -150,9 +154,8 @@ SHOWCASE_SPECS: Dict[str, ShowcaseSpec] = {
         console_js="$J('[name=consumer_app_id]').val(480);$J('[name=file_type]').val(0);$J('[name=visibility]').val(0);",
         console_js_alt="$J('#ConsumerAppID').val(480),$J('[name=file_type]').val(0),$J('[name=visibility]').val(0);",
         upload_notes_zh=(
-            "按顺序依次上传 workshop_1.gif 至 workshop_5.gif，每上传一张前都必须在 F12 控制台运行创意工坊代码。",
-            "代码将 consumer_app_id 设为 480（Spacewar）、file_type=0、visibility=0，使图片上传为创意工坊物品。",
-            "5 张全部上传后，在“编辑个人资料 → 展柜”中选择“我的创意工坊展柜”，按 1→5 顺序装备。",
+            "【重要】Valve 已在 edititem/767/3/ 启用 wg_hmac 服务端签名，旧 F12 代码（consumer_app_id=480, file_type=0）已被服务端忽略，强传会误存为艺术作品。",
+            "本模式已完整生成 5 张带防裁切补边的切片（workshop_1..5），当前仅建议本地导出；如需一键上传并自动装柜，请使用「艺术作品展柜 / 精选艺术展柜 / 指南展柜 4 格 / 黑胶唱片」。",
         ),
     ),
     "guide": ShowcaseSpec(
@@ -171,12 +174,11 @@ SHOWCASE_SPECS: Dict[str, ShowcaseSpec] = {
         bg_offset_y=376,               # 240 + 40 (header) + 74 (.myworkshop_showcase_header.guides) + 20 (pad) + 2
         inner_offset_y=136,
         workshop_height_pad=100,
-        console_js="$J('[name=consumer_app_id]').val(767);$J('[name=file_type]').val(9);$J('[name=visibility]').val(0);",
-        console_js_alt="$J('#ConsumerAppID').val(767),$J('[name=file_type]').val(9),$J('[name=visibility]').val(0);",
+        console_js="# 无需 F12：本工具通过官方指南页 https://steamcommunity.com/sharedfiles/editguide/?appid=753 自动创建真实 Steam 指南（file_type=9, ≤2MB）",
+        console_js_alt="# 官方指南创建页: https://steamcommunity.com/sharedfiles/editguide/?appid=753",
         upload_notes_zh=(
-            "按顺序依次上传 guide_1.gif 至 guide_4.gif，每上传一张前都必须在 F12 控制台运行指南展柜代码。",
-            "代码将 consumer_app_id 设为 767、file_type=9、visibility=0，使图片以 Steam 指南封面形式提交。",
-            "4 张全部上传后，在“编辑个人资料 → 展柜”中选择“我的指南展柜”，按 1→4 顺序装备。",
+            "已升级为 Steam 官方指南创建页（editguide/?appid=753，file_type=9，单张封面硬上限 ≤ 2 MB），彻底避免旧 F12 误传成艺术作品。",
+            "工具会自动依次创建 4 篇指南（guide_1..4）、补充章节并公开发布，随后自动装配到个人主页「我的指南」展柜（type=16）。",
         ),
     ),
 }

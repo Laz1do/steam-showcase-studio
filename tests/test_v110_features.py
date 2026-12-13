@@ -474,6 +474,174 @@ class TestV110Features(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_guide_official_upload_and_screenshot_workshop_guards(self):
+        import json
+        from core import steam_screenshots, uploader
+
+        # 1. _upload_single_file strictly refuses non-artwork modes (prevents wg_hmac mis-uploads)
+        for bad_mode in ("screenshot", "workshop", "guide", "vinyl"):
+            with self.assertRaises(ValueError):
+                uploader._upload_single_file(None, self.art, mode=bad_mode)
+
+        # 2. Workshop web auto-upload is blocked cleanly in both upload_showcase_dir & preflight
+        ws_dir = self.tmp / "ws_out"
+        ws_dir.mkdir()
+        (ws_dir / "workshop_1.gif").write_bytes(b"GIF89a" + b"\x00" * 128)
+        (ws_dir / "manifest.json").write_text(
+            json.dumps({"mode": "workshop", "files": [{"name": "workshop_1.gif"}]}),
+            encoding="utf-8",
+        )
+        with self.assertRaises(RuntimeError) as e_ws:
+            uploader.upload_showcase_dir(ws_dir, headless=True)
+        self.assertIn("WORKSHOP_WEB_BLOCKED", str(e_ws.exception))
+        pf_ws = uploader.preflight_steam_upload(out_dir=ws_dir, check_network=False)
+        self.assertFalse(pf_ws["ok"])
+        self.assertTrue(any("WORKSHOP_WEB_BLOCKED" in err for err in pf_ws["errors"]))
+
+        # 3. Animated GIF screenshot is blocked cleanly BEFORE touching Steam
+        ss_gif_dir = self.tmp / "ss_gif_out"
+        ss_gif_dir.mkdir()
+        (ss_gif_dir / "screenshot_main.gif").write_bytes(b"GIF89a" + b"\x00" * 128)
+        (ss_gif_dir / "manifest.json").write_text(
+            json.dumps({"mode": "screenshot", "files": [{"name": "screenshot_main.gif"}]}),
+            encoding="utf-8",
+        )
+        with self.assertRaises(RuntimeError) as e_ss:
+            uploader.upload_showcase_dir(ss_gif_dir, headless=True)
+        self.assertIn("SCREENSHOT_WEB_BLOCKED", str(e_ss.exception))
+        pf_ss = uploader.preflight_steam_upload(out_dir=ss_gif_dir, check_network=False)
+        self.assertFalse(pf_ss["ok"])
+        self.assertTrue(any("SCREENSHOT_WEB_BLOCKED" in err for err in pf_ss["errors"]))
+
+        # 4. Static PNG screenshot imports cleanly into local Steam screenshots.vdf (preserving existing entries!)
+        fake_steam = self.tmp / "FakeSteam"
+        acct_760 = fake_steam / "userdata" / "1296430460" / "760"
+        acct_760.mkdir(parents=True)
+        orig_vdf = (
+            '"screenshots"\n{\n\t"1144200"\n\t{\n\t\t"0"\n\t\t{\n'
+            '\t\t\t"type"\t\t"1"\n\t\t\t"filename"\t\t"1144200/screenshots/existing.jpg"\n'
+            '\t\t\t"gameid"\t\t"1144200"\n\t\t}\n\t}\n\t"shortcutnames"\n\t{\n\t}\n}\n'
+        )
+        (acct_760 / "screenshots.vdf").write_text(orig_vdf, encoding="utf-8")
+
+        ss_png_dir = self.tmp / "ss_png_out"
+        ss_png_dir.mkdir()
+        p_main = ss_png_dir / "screenshot_main.png"
+        p_side = ss_png_dir / "screenshot_side.png"
+        Image.new("RGBA", (506, 300), (60, 120, 210, 255)).save(p_main)
+        Image.new("RGBA", (100, 300), (210, 90, 120, 255)).save(p_side)
+        (ss_png_dir / "manifest.json").write_text(
+            json.dumps({
+                "mode": "screenshot",
+                "files": [{"name": "screenshot_main.png"}, {"name": "screenshot_side.png"}],
+            }),
+            encoding="utf-8",
+        )
+        with (
+            patch.object(steam_screenshots, "find_steam_install_dir", return_value=fake_steam),
+            patch.object(
+                uploader,
+                "read_cached_steam_session",
+                return_value={"profile_url": "https://steamcommunity.com/profiles/76561199256696188/"},
+            ),
+        ):
+            res_items = uploader.upload_showcase_dir(ss_png_dir, headless=True, auto_equip=True)
+        self.assertEqual(len(res_items), 2)
+        self.assertTrue((ss_png_dir / "screenshot_import.json").is_file())
+        self.assertTrue((acct_760 / "screenshots.vdf.bak").is_file())
+        parsed_vdf = steam_screenshots.parse_vdf((acct_760 / "screenshots.vdf").read_text(encoding="utf-8"))
+        app_map = parsed_vdf["screenshots"]["1144200"]
+        self.assertIn("0", app_map)  # Existing entry preserved!
+        self.assertIn("1", app_map)
+        self.assertIn("2", app_map)
+        self.assertEqual(app_map["1"]["width"], "506")
+        self.assertEqual(app_map["2"]["width"], "100")
+        self.assertTrue((acct_760 / "remote" / app_map["1"]["filename"]).is_file())
+        self.assertTrue((acct_760 / "remote" / app_map["1"]["thumbnail"]).is_file())
+
+        # 5. 4-panel Guide Showcase routes to official _upload_steam_guide (auto_favorite=False, <=2MB)
+        #    and equips type=16 with BOTH [publishedfileid] AND [appid]="753"
+        g_dir = self.tmp / "guide_out"
+        g_dir.mkdir()
+        g_files = []
+        for idx in range(1, 5):
+            fn = f"guide_{idx}.gif"
+            (g_dir / fn).write_bytes(b"GIF89a" + bytes([idx]) * 128)
+            g_files.append({"name": fn})
+        (g_dir / "manifest.json").write_text(
+            json.dumps({"mode": "guide", "files": g_files}),
+            encoding="utf-8",
+        )
+
+        written_fields = {}
+
+        class _FakeGuidePage:
+            url = "https://steamcommunity.com/my/edit/showcases"
+            def goto(self, *a, **k): pass
+            def wait_for_timeout(self, *a, **k): pass
+            def screenshot(self, *a, **k): pass
+            def locator(self, *a, **k):
+                class _L:
+                    first = property(lambda self: self)
+                    def scroll_into_view_if_needed(self): pass
+                    def click(self): pass
+                return _L()
+            def evaluate(self, script, arg=None):
+                if "profile_showcase" in str(arg):
+                    return [{"idx": 0, "id": "showcase_0_select", "value": "16", "purchaseid": "0", "label": "我的指南", "hasTargetOption": True}]
+                if isinstance(arg, int):
+                    return "0"
+                if isinstance(arg, dict) and "slotValues" in arg:
+                    for k, v in arg["slotValues"].items():
+                        written_fields[f"rgShowcaseConfig[{arg['cfgKey']}][{k}][publishedfileid]"] = v
+                    written_fields.update(arg.get("extraFields") or {})
+                    return written_fields
+                if isinstance(arg, list):
+                    return {"profileUrl": "https://steamcommunity.com/my/", "foundIds": arg, "allPresent": True}
+                return {}
+
+        class _FakeGuideCtx:
+            pages = [_FakeGuidePage()]
+            def close(self): pass
+            def cookies(self, *a, **k): return []
+
+        class _FakePW:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        guide_ids = iter(["881", "882", "883", "884"])
+        with (
+            patch.object(uploader, "_ensure_playwright", return_value=_FakePW),
+            patch.object(uploader, "_launch_persistent_edge", return_value=_FakeGuideCtx()),
+            patch.object(uploader, "_get_steam_login_cookie_id", return_value="76561198000000001"),
+            patch.object(uploader, "_extract_steam_identity", return_value={}),
+            patch.object(uploader, "_upload_single_file") as mock_art_up,
+            patch.object(
+                uploader,
+                "_upload_steam_guide",
+                side_effect=lambda *a, **k: {"file": k["gif_path"].name, "id": next(guide_ids), "appid": "753", "url": "https://steamcommunity.com/sharedfiles/filedetails/?id=881"},
+            ) as mock_guide_up,
+        ):
+            uploaded = uploader.upload_showcase_dir(g_dir, headless=True, auto_equip=True, equip_slot=1)
+        mock_art_up.assert_not_called()
+        self.assertEqual(mock_guide_up.call_count, 4)
+        self.assertTrue(all(c.kwargs.get("auto_favorite") is False for c in mock_guide_up.call_args_list))
+        self.assertEqual([x["id"] for x in uploaded], ["881", "882", "883", "884"])
+        for slot_i, gid in enumerate(["881", "882", "883", "884"]):
+            self.assertEqual(written_fields.get(f"rgShowcaseConfig[16_0][{slot_i}][publishedfileid]"), gid)
+            self.assertEqual(written_fields.get(f"rgShowcaseConfig[16_0][{slot_i}][appid]"), "753")
+
+        # 6. Guide > 2 MB fails both upload_showcase_dir and preflight
+        big_g = self.tmp / "big_guide"
+        big_g.mkdir()
+        (big_g / "guide_1.gif").write_bytes(b"\x00" * (2 * 1024 * 1024 + 512))
+        (big_g / "manifest.json").write_text(json.dumps({"mode": "guide", "files": [{"name": "guide_1.gif"}]}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            uploader.upload_showcase_dir(big_g, headless=True)
+        pf_big_g = uploader.preflight_steam_upload(out_dir=big_g, check_network=False)
+        self.assertFalse(pf_big_g["ok"])
+        self.assertTrue(any("2 MB" in e for e in pf_big_g["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()

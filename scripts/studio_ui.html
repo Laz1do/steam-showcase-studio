@@ -1430,6 +1430,9 @@
   .upd-ed-desc {font-size:12px;color:var(--text-2);line-height:1.45}
   .upd-foot {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
   .upd-foot-grp {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .deploy-notice {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;border-radius:10px;background:rgba(232,76,79,.08);border:1px solid rgba(232,76,79,.22);font-size:12px;line-height:1.5;color:var(--text)}
+  .deploy-notice.info {background:rgba(59,130,246,.08);border-color:rgba(59,130,246,.24)}
+  .deploy-notice-acts {display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0}
   @media(max-width:620px){.nav-list{overflow-x:auto}.nav-item{flex-shrink:0}.studio-pad{padding:12px}
     #compare img,#compare video{height:140px}.record-card{justify-content:center}}
 </style>
@@ -1888,6 +1891,10 @@
                 <button class="seg-btn" data-val="local" data-i18n="dep_local">仅本地生成</button>
               </div>
             </div>
+          </div>
+          <div class="deploy-notice" id="deploy-mode-notice" hidden>
+            <span id="deploy-mode-notice-text"></span>
+            <div class="deploy-notice-acts" id="deploy-mode-notice-acts"></div>
           </div>
           <div class="info-row" id="slot-row" style="display:none;">
             <div class="info-label"><span data-i18n="slot_title">装配展柜槽位</span><small data-i18n="slot_hint">默认复用同类型展柜或自动选首个空槽，也可指定槽位</small></div>
@@ -3243,6 +3250,7 @@ function selectMode(mode) {
     applyCoverGradient(c.h, c.s);
   }
   animateCoverSlide();
+  if (typeof syncDeployAvailability === 'function') syncDeployAvailability();
   updatePrimaryCta();
   updateSlicePreview(true);
   updateTrim();
@@ -3276,7 +3284,8 @@ function syncAiStaticVisibility() {
 bindSeg('anim-seg', val => {
   state.anim = val;
   document.getElementById('dynamic-area').classList.toggle('hidden', val === 'static');
-  document.getElementById('anim-hint').textContent = val === 'static' ? t('anim_hint_st') : t('anim_hint_dyn');
+  document.getElementById('anim-hint').textContent = val === 'static' ? t('anim_hint_st') : (state.mode === 'guide' ? t('anim_hint_guide') : t('anim_hint_dyn'));
+  if (typeof syncDeployAvailability === 'function') syncDeployAvailability();
   syncAiStaticVisibility();
   updatePrimaryCta();
 });
@@ -3766,7 +3775,16 @@ async function startBuild() {
     ensureComponentReady('ffmpeg');
     return;
   }
-  if (state.deploy !== 'local' && state.playwright === false) {
+  if (state.mode === 'workshop' && state.deploy !== 'local') {
+    showToast(t('warn_workshop_web'));
+    return;
+  }
+  if (state.mode === 'screenshot' && state.anim !== 'static' && state.deploy !== 'local') {
+    showToast(t('warn_screenshot_gif'));
+    return;
+  }
+  const needPlaywright = state.deploy !== 'local' && !(state.mode === 'screenshot' && state.anim === 'static');
+  if (needPlaywright && state.playwright === false) {
     ensureComponentReady('playwright');
     return;
   }
@@ -3876,7 +3894,7 @@ async function pollJob() {
       setProgressUI(job.progress || 0, job.stage || '执行未完成', 'warn');
       byId("tasks").hidden = false;
       if (job.manifest) renderResult(job);
-      showToast(job.over_limit ? t("reduce") : job.stage);
+      showToast(job.over_limit ? t((job.manifest?.mode === 'vinyl' || job.manifest?.mode === 'guide') ? 'reduce2mb' : 'reduce') : job.stage);
       refreshJobs();
     }
   } catch(e) {
@@ -3903,14 +3921,18 @@ function renderResult(job) {
 
   const parts = files.map(f => `${f.name} · ${f.width}×${f.height} · ${f.size_mb} MB`);
   let titleTxt = job.status === 'done' ? t('done') : t('error');
-  if (job.equipped && job.equipped.profile_url) {
+  if (job.screenshot_import && job.screenshot_import.ok) {
+    titleTxt = t('ss_import_done');
+  } else if (job.equipped && job.equipped.profile_url) {
     titleTxt = `已装进 Steam 第 ${job.equipped.slot_number} 展柜槽位`;
   } else if (job.uploaded && job.uploaded.items && job.uploaded.items.length) {
     titleTxt = `已上传 ${job.uploaded.items.length} 个作品至 Steam`;
   }
   document.getElementById('result-title').textContent = titleTxt;
   showStats(job, parts);
-  meta.textContent = parts.join('   /   ');
+  meta.textContent = (job.screenshot_import && job.screenshot_import.instructions)
+    ? `${job.screenshot_import.instructions}  ·  ${parts.join(' / ')}`
+    : parts.join('   /   ');
 
   const mkBtn = (label, fn) => {
     const b = document.createElement('button');
@@ -3940,9 +3962,16 @@ function renderResult(job) {
     link.href = 'https://steamcommunity.com/my/edit/showcases';
     link.textContent = t('btn_edit_showcase');
   }
+  if (job.screenshot_import && job.screenshot_import.screenshots_dir) {
+    acts.appendChild(mkBtn(t('btn_open_ss_dir'), () => fetch('/api/open-path', {
+      method: 'POST',
+      headers: postHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ path: job.screenshot_import.screenshots_dir }),
+    })));
+  }
   if (!job.over_limit) acts.appendChild(link);
   if (job.manifest?.mode === 'vinyl') acts.appendChild(mkBtn(t('copyPlayer'), () => copyText(job.manifest.player)));
-  if (job.over_limit) byId('result-title').textContent = t(job.manifest?.mode === 'vinyl' ? 'reduce2mb' : 'reduce');
+  if (job.over_limit) byId('result-title').textContent = t((job.manifest?.mode === 'vinyl' || job.manifest?.mode === 'guide') ? 'reduce2mb' : 'reduce');
   card.classList.add('active');
   card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
