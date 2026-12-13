@@ -93,7 +93,7 @@ class TestV110Features(unittest.TestCase):
             self.assertEqual(mock_eq.call_args.kwargs["mode"], "vinyl")
             self.assertEqual(mock_eq.call_args.kwargs["item_ids"], ["999001"])
 
-        # Verify >2MB vinyl record is rejected cleanly before upload
+        # Verify >2MB vinyl record is rejected cleanly before upload AND by preflight
         big_dir = self.tmp / "vinyl_big"
         big_dir.mkdir()
         (big_dir / "record.gif").write_bytes(b"GIF89a" + b"\x00" * (2 * 1024 * 1024 + 64))
@@ -101,6 +101,13 @@ class TestV110Features(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             uploader.upload_showcase_dir(big_dir, headless=True)
         self.assertIn("2MB", str(ctx.exception))
+        pf = uploader.preflight_steam_upload(out_dir=big_dir, check_network=False)
+        self.assertFalse(pf["ok"])
+        self.assertTrue(any("2 MB" in e for e in pf["errors"]))
+        # Verify official Steam Guide subsection endpoint is used (never guessed savesubsection)
+        src_up = Path(uploader.__file__).read_text(encoding="utf-8")
+        self.assertIn("sharedfiles/setguidesubsection", src_up)
+        self.assertNotIn("sharedfiles/savesubsection", src_up)
 
         # Verify _equip_on_page sets BOTH publishedfileid AND appid="753" for Favorite Guide (type 15)
         fake_page = MagicMock()

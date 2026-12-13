@@ -1574,7 +1574,7 @@
             <button class="btn btn-secondary btn-compact" id="copy-player" data-i18n="copyPlayer"></button></div>
           <div class="record-card"><div id="disc"></div><pre id="player"></pre></div>
           <div class="studio-row">
-            <select id="v-size"><option>150</option><option selected>300</option><option>450</option></select> px
+            <select id="v-size"><option>150</option><option>240</option><option selected>300</option></select> px
             <input type="number" id="v-duration" min="1" max="15" step=".5" value="6" aria-label="Seconds"> s
             <input type="number" id="v-fps" min="6" max="30" value="20" aria-label="FPS"> FPS
             <select class="compact-select" id="v-finish" aria-label="Vinyl Finish">
@@ -2287,6 +2287,7 @@ const state = {
   steamPollTimer: null,
   steamBgPreview: null,
   steamBgLoading: false,
+  steamBgSeq: 0,
   steamSlots: [],
 };
 
@@ -2340,6 +2341,7 @@ function applyLanguage() {
   updatePrimaryCta();
   renderSteamAccount();
   renderBgAlignBanner();
+  if (typeof applyEditionUI === 'function') applyEditionUI();
   if (!byId('tasks').hidden) refreshJobs();
   updateSlicePreview();
 }
@@ -2705,7 +2707,7 @@ function renderSteamBgBackdrop() {
 }
 
 async function loadSteamBgBackdrop() {
-  if (state.steamBgLoading) return;
+  const seq = ++state.steamBgSeq;
   const btn = document.getElementById('btn-load-steam-bg');
   state.steamBgLoading = true;
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
@@ -2714,6 +2716,7 @@ async function loadSteamBgBackdrop() {
     const qs = customUrl ? `?url=${encodeURIComponent(customUrl)}` : '';
     const resp = await fetch(`/api/steam/bg-preview${qs}`);
     const data = await resp.json();
+    if (seq !== state.steamBgSeq) return;
     if (!resp.ok) {
       showToast(data.error || '载入 Steam 主页背景失败');
       return;
@@ -2722,10 +2725,12 @@ async function loadSteamBgBackdrop() {
     renderSteamBgBackdrop();
     showToast(data.persona_name ? `已载入 ${data.persona_name} 的真实主页背景` : '已载入 Steam 背景预览');
   } catch (_) {
-    showToast('载入 Steam 主页背景失败');
+    if (seq === state.steamBgSeq) showToast('载入 Steam 主页背景失败');
   } finally {
-    state.steamBgLoading = false;
-    if (btn) { btn.disabled = false; btn.textContent = t('btn_load_bg'); }
+    if (seq === state.steamBgSeq) {
+      state.steamBgLoading = false;
+      if (btn) { btn.disabled = false; btn.textContent = t('btn_load_bg'); }
+    }
   }
 }
 
@@ -3777,7 +3782,7 @@ function renderResult(job) {
   }
   if (!job.over_limit) acts.appendChild(link);
   if (job.manifest?.mode === 'vinyl') acts.appendChild(mkBtn(t('copyPlayer'), () => copyText(job.manifest.player)));
-  if (job.over_limit) byId('result-title').textContent = t('reduce');
+  if (job.over_limit) byId('result-title').textContent = t(job.manifest?.mode === 'vinyl' ? 'reduce2mb' : 'reduce');
   card.classList.add('active');
   card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }

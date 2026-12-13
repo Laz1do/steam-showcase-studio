@@ -753,7 +753,8 @@ def _worker():
             if job["status"] != "done":
                 _artifacts(job)
             if job["status"] == "error" and job.get("over_limit"):
-                job["stage"] = "超过 5 MB，请缩短时长或降低帧率"
+                lim_mb = 2 if (job.get("manifest") or {}).get("mode") == "vinyl" else 5
+                job["stage"] = f"超过 {lim_mb} MB，请缩小尺寸、缩短时长或降低帧率"
             if job["draft"]:
                 # A browser may still be viewing a recent proxy. Keep a small rolling window.
                 finished = [j for j in JOBS.copy().values() if j.get("draft") and

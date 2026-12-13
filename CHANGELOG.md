@@ -4,6 +4,13 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.10] - 2026-12-13
+
+### Fixed
+- **Official Steam Guide Subsection Endpoint (`setguidesubsection`)**: Replaced guessed `savesubsection` call with Steam's verified `POST https://steamcommunity.com/sharedfiles/setguidesubsection` (`sessionid`, `id`, `title`, `description`) so newly created vinyl Steam Guides reliably get a content section before public publishing.
+- **2 MB Vinyl Validation Across Preflight & Workbench**: Updated `preflight_steam_upload()` and workbench over-limit messages (`studio.py` + 4-language `studio_tools.js`) to enforce & report Steam Guide's exact 2 MB limit for vinyl jobs instead of 5 MB, and tuned default vinyl size presets to `150 / 240 / 300 px` for reliable fast <=2 MB encoding.
+- **Points Shop Try-On Concurrency & Lite Mode Guards**: Replaced early-return lock in `loadSteamBgBackdrop()` with a monotonic request sequence so rapid Try-On switches always apply the latest background; added Lite (`ai_runtime=false`) guards to `preview()` and `batchLocal()` and preserved Lite UI badges across language switches (`applyLanguage()`).
+
 ## [1.0.9] - 2026-12-13
 
 ### Fixed

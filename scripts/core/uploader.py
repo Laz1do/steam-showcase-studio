@@ -463,7 +463,7 @@ def _upload_vinyl_guide(
         )
         sid = sec_res.get("sid") or ""
 
-        # If no content section exists yet, create 1 minimal section via Steam's native subsection form/endpoint
+        # If no content section exists yet, create 1 minimal section via Steam's official `setguidesubsection` endpoint
         if not sec_res.get("hasSections") and sid:
             added = page.evaluate(
                 """async ({ guideId, sid, title, desc }) => {
@@ -471,11 +471,10 @@ def _upload_vinyl_guide(
                         const body = new URLSearchParams({
                             sessionid: sid,
                             id: guideId,
-                            sub_section_id: '0',
                             title: title,
                             description: desc,
                         });
-                        const r = await fetch('https://steamcommunity.com/sharedfiles/savesubsection', {
+                        const r = await fetch('https://steamcommunity.com/sharedfiles/setguidesubsection', {
                             method: 'POST',
                             credentials: 'include',
                             headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
@@ -1668,8 +1667,10 @@ def preflight_steam_upload(
         out_path = Path(out_dir).resolve()
         manifest_path = out_path / "manifest.json"
         files: List[Path] = []
+        manifest_mode = None
         if manifest_path.exists():
             mf = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest_mode = mf.get("mode")
             for entry in mf.get("files", []):
                 p = out_path / entry["name"]
                 if p.exists():
@@ -1689,13 +1690,15 @@ def preflight_steam_upload(
             errors.append("未找到任何可上传的展柜切片文件")
             checks.append({"name": "files", "ok": False, "detail": "0 files found"})
         else:
-            oversized = [f for f in files if f.stat().st_size > 5 * 1024 * 1024]
+            limit_bytes = STEAM_GUIDE_MAX_BYTES if manifest_mode == "vinyl" else (5 * 1024 * 1024)
+            limit_mb = "2 MB" if manifest_mode == "vinyl" else "5 MB"
+            oversized = [f for f in files if f.stat().st_size > limit_bytes]
             if oversized:
                 for f in oversized:
-                    errors.append(f"切片超过 5 MB 上限: {f.name} ({f.stat().st_size / 1048576:.2f} MB)")
-                checks.append({"name": "files", "ok": False, "detail": f"{len(oversized)}/{len(files)} over 5MB"})
+                    errors.append(f"文件超过 {limit_mb} 上限: {f.name} ({f.stat().st_size / 1048576:.2f} MB)")
+                checks.append({"name": "files", "ok": False, "detail": f"{len(oversized)}/{len(files)} over {limit_mb}"})
             else:
-                checks.append({"name": "files", "ok": True, "detail": f"{len(files)} files ready (all <= 5MB)"})
+                checks.append({"name": "files", "ok": True, "detail": f"{len(files)} files ready (all <= {limit_mb})"})
 
     if check_network:
         try:

@@ -1,3 +1,3 @@
 """Core package for Steam Showcase Studio."""
 
-__version__ = "1.0.9"
+__version__ = "1.0.10"

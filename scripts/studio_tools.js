@@ -64,6 +64,7 @@ const labels = {
   result:['合成效果','Composite','合成','Результат'],
   source:['原片','Original','元画像','Оригинал'],
   reduce:['超过 5 MB，建议缩短时长或降低帧率','Over 5 MB. Shorten or reduce FPS.','5 MB 超過。短くするか FPS を下げてください','Более 5 МБ. Уменьшите длину или FPS.'],
+  reduce2mb:['超过 2 MB（Steam 指南封面上限），建议缩小尺寸或降低帧率','Over 2 MB Steam Guide limit. Reduce size or FPS.','Steam ガイド上限 2 MB 超過。サイズか FPS を下げてください','Превышен лимит 2 МБ для руководства Steam. Уменьшите размер или FPS.'],
   retry:['重试','Retry','再試行','Повтор'],
   equipOnly:['仅重试装柜','Retry equip only','再配置','Только размещение'],
   resume:['继续上传','Resume upload','再開','Продолжить'],
@@ -210,6 +211,10 @@ function profileView() {
 async function preview(trigger) {
   if(!state.filePath || state.mode==='vinyl') return;
   if(rendering) {renderAgain=true; return;}
+  if(state.cutout==='ai' && state.aiRuntime===false) {
+    byId('preview-status').textContent=t('lite_no_ai');
+    return;
+  }
   if(state.cutout==='ai' && !state.aiModelReady) {
     byId('preview-status').textContent=t('needsModel');
     if(trigger !== 'auto') {
@@ -307,7 +312,7 @@ async function refreshJobs() {
     label.title=job.out_dir;
     const detail=document.createElement('small');
     detail.textContent=t(job.status)+' · '+job.progress+'% · '+t(job.deploy==='local'?'dep_local':job.deploy==='upload'?'dep_upload':'dep_equip');
-    if(job.status==='error' && job.over_limit) detail.textContent+=' · '+t('reduce');
+    if(job.status==='error' && job.over_limit) detail.textContent+=' · '+t(job.manifest?.mode==='vinyl'?'reduce2mb':'reduce');
     label.append(detail);
     row.append(label);
     const add=(key,fn)=>{
@@ -333,6 +338,10 @@ async function batchLocal(files) {
   if(!files.length) return;
   const options={...collectPayload(),deploy:'local'};
   const useMask=state.cutout==='ai' && byId('opt-ai-static').checked && state.anim!=='static';
+  if(state.mode!=='vinyl' && state.aiRuntime===false && (state.cutout==='ai' || options.upscale==='ai')) {
+    showToast(t('lite_no_ai'));
+    return;
+  }
   if(state.mode!=='vinyl' && state.cutout==='ai' && !state.aiModelReady) {
     if(!await askDownloadConfirm('cutout')) return;
     options.download_ai_model=true;
@@ -440,19 +449,23 @@ function applyEditionUI() {
   if (aiCutBtn) {
     aiCutBtn.title = t('lite_no_ai');
     aiCutBtn.style.opacity = '0.55';
-    aiCutBtn.addEventListener('click', e => {
-      if (state.aiRuntime === false) {
-        e.stopImmediatePropagation();
-        showToast(t('lite_no_ai'));
-        const darkBtn = document.querySelector('#cutout-seg .seg-btn[data-val="auto-dark"]');
-        if (darkBtn) darkBtn.click();
-      }
-    }, true);
+    if (!aiCutBtn.dataset.liteBound) {
+      aiCutBtn.dataset.liteBound = '1';
+      aiCutBtn.addEventListener('click', e => {
+        if (state.aiRuntime === false) {
+          e.stopImmediatePropagation();
+          showToast(t('lite_no_ai'));
+          const darkBtn = document.querySelector('#cutout-seg .seg-btn[data-val="auto-dark"]');
+          if (darkBtn) darkBtn.click();
+        }
+      }, true);
+    }
   }
   const srOpt = document.querySelector('#opt-upscale option[value="ai"]');
   if (srOpt) {
     srOpt.disabled = true;
-    srOpt.textContent = `${srOpt.textContent} · ${t('lite_badge')}`;
+    const baseTxt = t('up_ai');
+    srOpt.textContent = `${baseTxt} · ${t('lite_badge')}`;
   }
 }
 
