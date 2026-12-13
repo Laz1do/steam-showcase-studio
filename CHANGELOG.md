@@ -4,6 +4,13 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.14] - 2026-12-14
+
+### Fixed
+- **QR Code Login Dropping Back to Logged Out**: Fixed two compounding bugs in mobile QR sign-in:
+  1. `finalize_qr_tokens_to_cookies()` and `inject_steam_cookies_into_profile()` injected `steamLoginSecure` without a persistent `expires` timestamp, causing Chromium to treat it as a session cookie and discard it from disk as soon as headless Edge closed. All auth cookies now carry persistent future expiry timestamps, and `login.steampowered.com` (`steamRefresh_steam`) is also captured and persisted for long-lived auto-refresh.
+  2. `inject_steam_cookies_into_profile()` wrote `"persona_name"` instead of `"account_name"` and checked a non-existent `live.get("logged_in")` key, leaving `account_name: null` in `_steam_showcase_meta.json` and triggering an immediate re-verify loop on page load. Both `account_name` and `persona_name` (plus live avatar/profile URL) are now populated and verified before saving.
+
 ## [1.0.13] - 2026-12-14
 
 ### Fixed

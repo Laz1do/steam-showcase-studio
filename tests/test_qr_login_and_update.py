@@ -107,7 +107,11 @@ class TestSteamQrAndUpdateCheck(unittest.TestCase):
                     {
                         "url": "https://steamcommunity.com/login/settoken",
                         "params": {"nonce": "n1", "auth": "a1"},
-                    }
+                    },
+                    {
+                        "url": "https://login.steampowered.com/jwt/settoken",
+                        "params": {"nonce": "n2", "auth": "a2"},
+                    },
                 ],
             },
         )
@@ -116,14 +120,83 @@ class TestSteamQrAndUpdateCheck(unittest.TestCase):
             {},
             cookies=[_FakeCookie("steamLoginSecure", "76561198000000001%7C%7Ctok", "steamcommunity.com", True)],
         )
+        ref_resp = _FakeResp(
+            200,
+            {},
+            cookies=[_FakeCookie("steamRefresh_steam", "76561198000000001%7C%7Creftok", "login.steampowered.com", True)],
+        )
         fake_sess = mock.MagicMock()
         fake_sess.headers = {}
         fake_sess.proxies = {}
-        fake_sess.post.side_effect = [fin_resp, set_resp]
+        fake_sess.cookies = []
+        fake_sess.post.side_effect = [fin_resp, set_resp, ref_resp]
         with mock.patch("core.steam_qr_auth.requests.Session", return_value=fake_sess):
             sid, cookies = steam_qr_auth.finalize_qr_tokens_to_cookies("ref.jwt", "acc.jwt")
         self.assertEqual(sid, "76561198000000001")
         self.assertTrue(any(c["name"] == "steamLoginSecure" and c["domain"] == "steamcommunity.com" for c in cookies))
+        self.assertTrue(any(c["name"] == "steamRefresh_steam" and c["domain"] == "login.steampowered.com" for c in cookies))
+        # Every cookie MUST have a persistent future `expires` so Chromium persists it across context.close()
+        import time as _t
+        for ck in cookies:
+            self.assertGreater(ck.get("expires", 0), int(_t.time()) + 86400)
+
+    def test_qr_injected_cookies_persist_across_browser_restart_and_save_account_name(self) -> None:
+        import tempfile
+        from core import uploader
+
+        # Pass a session-style cookie (missing expires) to verify inject_steam_cookies_into_profile
+        # enforces persistent expiry AND populates both account_name & persona_name in meta JSON.
+        raw_cookies = [
+            {
+                "name": "steamLoginSecure",
+                "value": "76561198000000099%7C%7Cfake_jwt_token_1234567890abcdef",
+                "domain": "steamcommunity.com",
+                "path": "/",
+                "secure": True,
+                "httpOnly": True,
+                "sameSite": "None",
+            }
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            prof = Path(td) / "edge_profile"
+            # Skip live network navigation to steamcommunity.com while running real Chromium persistent profile
+            real_launch = uploader._launch_persistent_edge
+
+            def _offline_launch(p, prof_dir, headless, proxy=None):
+                ctx = real_launch(p, prof_dir, headless=headless, proxy=proxy)
+                pg = ctx.pages[0] if ctx.pages else ctx.new_page()
+                pg.goto = lambda *a, **k: None
+                pg.wait_for_timeout = lambda *a, **k: None
+                return ctx
+
+            try:
+                sp = uploader._ensure_playwright()
+            except RuntimeError:
+                self.skipTest("playwright not installed")
+
+            with mock.patch.object(uploader, "_launch_persistent_edge", side_effect=_offline_launch):
+                ident = uploader.inject_steam_cookies_into_profile(
+                    raw_cookies,
+                    steam_id_hint="76561198000000099",
+                    account_name="Elowen",
+                    profile_dir=prof,
+                )
+            self.assertTrue(ident["logged_in"])
+            self.assertEqual(ident["account_name"], "Elowen")
+            self.assertEqual(ident["persona_name"], "Elowen")
+
+            cached = uploader.read_cached_steam_session(profile_dir=prof)
+            self.assertTrue(cached["logged_in"])
+            self.assertEqual(cached["account_name"], "Elowen")
+
+            # Reopen fresh headless Edge against the SAME profile -> steamLoginSecure MUST survive on disk!
+            with sp() as p:
+                ctx2 = real_launch(p, prof, headless=True)
+                try:
+                    persisted_id = uploader._get_steam_login_cookie_id(ctx2)
+                finally:
+                    ctx2.close()
+            self.assertEqual(persisted_id, "76561198000000099")
 
     def test_semver_and_update_checker(self) -> None:
         self.assertEqual(update_check.parse_semver("v1.0.4"), (1, 0, 4))

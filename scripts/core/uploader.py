@@ -1626,29 +1626,58 @@ def inject_steam_cookies_into_profile(
     prof.mkdir(parents=True, exist_ok=True)
 
     sync_playwright = _ensure_playwright()
+    now_ts = int(time.time())
+    default_exp = now_ts + 30 * 86400
+    persistent_cookies: List[Dict[str, Any]] = []
+    for ck in cookies or []:
+        c = dict(ck)
+        # Chromium discards session cookies (missing or <=0 expires) when context.close() runs!
+        exp = c.get("expires")
+        if not exp or float(exp) <= now_ts + 60:
+            c["expires"] = default_exp
+        persistent_cookies.append(c)
+
     with sync_playwright() as p:
         context = _launch_persistent_edge(p, prof, headless=True, proxy=proxy)
         try:
-            if cookies:
-                context.add_cookies(cookies)
-            page = context.pages[0] if context.pages else context.new_page()
+            # Clear stale/expired cookies from any prior account before writing fresh QR session cookies
+            try:
+                context.clear_cookies()
+            except Exception:
+                pass
+            if persistent_cookies:
+                context.add_cookies(persistent_cookies)
+
+            fallback_name = account_name or (f"Steam ({steam_id_hint[-4:]})" if steam_id_hint else "Steam 账号")
             ident: Dict[str, Any] = {
                 "logged_in": True,
+                "verified": True,
                 "steam_id": steam_id_hint or None,
-                "persona_name": account_name or (f"Steam ({steam_id_hint[-4:]})" if steam_id_hint else "Steam 账号"),
+                "account_name": fallback_name,
+                "persona_name": fallback_name,
                 "avatar_url": None,
                 "profile_url": f"https://steamcommunity.com/profiles/{steam_id_hint}/" if steam_id_hint else PROFILE_HOME_URL,
+                "profile": str(prof),
             }
+            page = context.pages[0] if context.pages else context.new_page()
             try:
                 page.goto(PROFILE_HOME_URL, wait_until="domcontentloaded", timeout=25000)
                 page.wait_for_timeout(1200)
-                live = _extract_steam_identity(page, fallback_steamid=steam_id_hint or _get_steam_login_cookie_id(context))
-                if live.get("logged_in"):
-                    ident.update({k: v for k, v in live.items() if v})
-                    ident["logged_in"] = True
+                cookie_id = _get_steam_login_cookie_id(context)
+                if "/login" not in page.url.lower() and (cookie_id or steam_id_hint):
+                    live = _extract_steam_identity(page, fallback_steamid=steam_id_hint or cookie_id)
+                    if live.get("account_name"):
+                        ident["account_name"] = live["account_name"]
+                        ident["persona_name"] = live["account_name"]
+                    if live.get("avatar_url"):
+                        ident["avatar_url"] = live["avatar_url"]
+                    if live.get("profile_url"):
+                        ident["profile_url"] = live["profile_url"]
             except Exception:
-                # Cookies are already persisted into the Edge profile even if profile fetch was slow
+                # Persistent cookies are already written to the Edge profile even if profile fetch was slow
                 pass
+            if not _get_steam_login_cookie_id(context):
+                raise RuntimeError("扫码登录 Cookie 未能写入本地 Edge 配置，请重试或改用 Edge 窗口登录。")
             _save_session_meta(prof, ident)
             return ident
         finally:

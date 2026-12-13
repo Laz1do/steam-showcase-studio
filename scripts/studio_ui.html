@@ -3000,7 +3000,9 @@ async function pollSteamQrLogin(qrId, intervalMs = 2500) {
       state.steamBusy = false;
       renderSteamAccount();
       setTimeout(() => closeModal('qr-login-scrim'), 450);
-      const who = (data.steam && data.steam.persona_name) ? data.steam.persona_name : 'Steam';
+      const who = (data.steam && (data.steam.account_name || data.steam.persona_name))
+        ? (data.steam.account_name || data.steam.persona_name)
+        : 'Steam';
       showToast(state.lang === 'zh' ? `已扫码登录 Steam：${who}` : `Signed in to Steam: ${who}`);
       return;
     }

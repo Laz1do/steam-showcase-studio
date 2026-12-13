@@ -507,8 +507,18 @@ def finalize_qr_tokens_to_cookies(
 
     collected: List[Dict[str, Any]] = []
     seen_keys = set()
+    now_ts = int(time.time())
+    default_exp = now_ts + 30 * 86400
+    refresh_exp = now_ts + 180 * 86400
 
-    def _add_cookie(name: str, value: str, domain: str, secure: bool = True, http_only: bool = False) -> None:
+    def _add_cookie(
+        name: str,
+        value: str,
+        domain: str,
+        secure: bool = True,
+        http_only: bool = False,
+        expires: Optional[int] = None,
+    ) -> None:
         if not name or not value or not domain:
             return
         d_clean = domain.lstrip(".")
@@ -516,6 +526,8 @@ def finalize_qr_tokens_to_cookies(
         if key in seen_keys:
             return
         seen_keys.add(key)
+        min_exp = refresh_exp if "refresh" in name.lower() else default_exp
+        exp_val = int(expires) if (expires and int(expires) > now_ts + 3600) else min_exp
         collected.append(
             {
                 "name": name,
@@ -525,16 +537,24 @@ def finalize_qr_tokens_to_cookies(
                 "secure": secure,
                 "httpOnly": http_only,
                 "sameSite": "None" if secure else "Lax",
+                "expires": exp_val,
             }
         )
 
+    allowed_transfer_hosts = {
+        "steamcommunity.com",
+        "store.steampowered.com",
+        "checkout.steampowered.com",
+        "login.steampowered.com",
+        "help.steampowered.com",
+    }
     for item in fin.get("transfer_info") or []:
         t_url = str(item.get("url") or "")
         params = item.get("params") or {}
         if not t_url:
             continue
         host = (urlparse(t_url).hostname or "").lower()
-        if host not in ("steamcommunity.com", "store.steampowered.com", "checkout.steampowered.com"):
+        if host not in allowed_transfer_hosts:
             continue
         post_data = dict(params)
         post_data["steamID"] = steam_id
@@ -546,16 +566,37 @@ def finalize_qr_tokens_to_cookies(
                     ck.value,
                     ck.domain or host,
                     secure=bool(ck.secure),
-                    http_only=(ck.name == "steamLoginSecure"),
+                    http_only=(ck.name in ("steamLoginSecure", "steamRefresh_steam")),
+                    expires=getattr(ck, "expires", None),
                 )
         except Exception:
             continue
 
-    # Ensure both community & store carry sessionid + steamLoginSecure (fallback from access_token if needed)
+    # Also harvest any cookies stored on the session jar across redirects (e.g., steamRefresh_steam)
+    for ck in sess.cookies:
+        dom = (getattr(ck, "domain", "") or "").lstrip(".").lower()
+        if dom in allowed_transfer_hosts or dom.endswith(".steampowered.com") or dom.endswith(".steamcommunity.com"):
+            _add_cookie(
+                ck.name,
+                ck.value,
+                dom,
+                secure=bool(getattr(ck, "secure", True)),
+                http_only=(ck.name in ("steamLoginSecure", "steamRefresh_steam")),
+                expires=getattr(ck, "expires", None),
+            )
+
+    # Ensure both community & store carry persistent sessionid + steamLoginSecure (fallback from access_token if needed)
     for dom in ("steamcommunity.com", "store.steampowered.com"):
-        _add_cookie("sessionid", sessionid, dom, secure=True, http_only=False)
+        _add_cookie("sessionid", sessionid, dom, secure=True, http_only=False, expires=default_exp)
         if ("steamLoginSecure", dom) not in seen_keys and access_token:
-            _add_cookie("steamLoginSecure", f"{steam_id}%7C%7C{access_token}", dom, secure=True, http_only=True)
+            _add_cookie(
+                "steamLoginSecure",
+                f"{steam_id}%7C%7C{access_token}",
+                dom,
+                secure=True,
+                http_only=True,
+                expires=default_exp,
+            )
 
     if not any(c["name"] == "steamLoginSecure" for c in collected):
         raise RuntimeError("未能从 Steam 获取有效的 steamLoginSecure 登录 Cookie")
