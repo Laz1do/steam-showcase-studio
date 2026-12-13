@@ -143,10 +143,36 @@ class TestWorkbenchUIE2E(unittest.TestCase):
                     self.assertEqual(page.locator("#projects-toggle, #projects, #opt-compression").count(), 0)
                     self.assertTrue(page.locator("#deploy-seg [data-val=local].active").is_visible())
 
+                    # 5b. Quality enhancement, color grading & Points Shop Fitting Room modal work cleanly
+                    page.locator("#quality-panel > summary").click()
+                    page.locator("#opt-upscale").select_option("fast")
+                    page.locator("#opt-dither").select_option("none")
+                    page.locator("#opt-brightness").fill("15")
+                    page.locator("#opt-brightness").dispatch_event("input")
+                    self.assertEqual(page.locator("#val-brightness").inner_text().strip(), "+15")
+                    page.locator("#btn-reset-grade").click()
+                    self.assertEqual(page.locator("#val-brightness").inner_text().strip(), "0")
+                    page.locator("#opt-upscale").select_option("none")
+                    page.locator("#opt-dither").select_option("auto")
+
+                    # Open Points Shop modal (without relying on external network in CI)
+                    page.route("**/api/steam/points-shop/search*", lambda route: route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body='{"ok":true,"total":1,"items":[{"defid":121148,"appid":1091500,"game_name":"Cyberpunk 2077","title":"Consumerism","point_cost":2000,"animated":true,"bg_kind":"animated_webm","thumb_url":"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7","bg_url":"https://example.invalid/bg.webm","shop_url":"https://store.steampowered.com/points/shop/reward/121148"}]}',
+                    ))
+                    page.locator("#btn-open-shop-top").click()
+                    page.locator("#shop-grid .shop-card").first.wait_for(timeout=5000)
+                    self.assertIn("Consumerism", page.locator("#shop-grid").inner_text())
+                    page.locator("#shop-scrim button[onclick*='closeModal']").click()
+
                     # 6. The single-cover workflow must work without a Steam account.
                     page.locator('#nav-list [data-mode="vinyl"]').click()
                     self.assertEqual(page.locator("#v-style, #jacket").count(), 0)
                     self.assertEqual(page.locator("#disc img").count(), 1)
+                    page.locator("#v-finish").select_option("tonearm")
+                    self.assertEqual(page.locator("#disc").get_attribute("data-style"), "tonearm")
+                    page.locator("#v-finish").select_option("clean")
                     self.assertTrue(page.locator("#disc img").evaluate(
                         "img => img.offsetWidth === img.parentElement.clientWidth && "
                         "img.offsetHeight === img.parentElement.clientHeight"

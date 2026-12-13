@@ -51,11 +51,14 @@ from core.media import (
     VIDEO_EXTS,
     find_gifsicle,
     probe_video_info,
+    requests_proxies,
     resolve_input_source,
 )
+from core.points_shop import search_points_shop_backgrounds
 from core.steam_bg_resolver import is_steam_bg_page_url, resolve_steam_bg_url
 from core.steam_qr_auth import begin_qr_login, finalize_qr_tokens_to_cookies, poll_qr_login
 from core.update_check import check_for_update
+from core.upscaler import is_sr_model_available
 from core.uploader import (
     check_steam_session,
     fetch_current_profile_background,
@@ -91,6 +94,8 @@ INITIAL_FILE: Optional[Path] = None
 ALLOWED_FILES: Set[Path] = set()
 ALLOWED_DIRS: Set[Path] = set()
 STEAM_BG_PREVIEW_CACHE: Optional[Dict[str, Any]] = None
+SHOP_THUMB_CACHE: Dict[str, tuple[str, bytes]] = {}
+SHOP_THUMB_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
 STEAM_LOCK = threading.Lock()
 QR_LOCK = threading.Lock()
@@ -296,6 +301,24 @@ def build_cli_argv_from_payload(payload: dict) -> tuple[list[str], Path]:
                 argv.append(f"--{key}={value}")
         if payload.get("reverse"):
             argv.append("--reverse")
+        vstyle = str(payload.get("vinyl_style") or "clean").strip().lower()
+        if vstyle in ("clean", "grooves", "tonearm", "pulse") and vstyle != "clean":
+            argv += ["--vinyl-style", vstyle]
+        dither = str(payload.get("dither") or "auto").strip().lower()
+        if dither in ("none", "bayer", "sierra", "floyd"):
+            argv += ["--dither", dither]
+        for ck in ("brightness", "contrast", "saturation", "temperature"):
+            if _present(payload.get(ck)):
+                cv = float(payload[ck])
+                if abs(cv) > 1e-4:
+                    argv += [f"--{ck}", str(cv)]
+        deploy = payload.get("deploy", "local")
+        if deploy == "auto-equip":
+            argv += ["--upload", "--auto-equip"]
+            if _present(payload.get("equip_slot")):
+                argv += ["--equip-slot", str(payload["equip_slot"])]
+        elif deploy == "upload":
+            argv += ["--upload"]
         return argv, out_dir
 
     argv = ["build", "-m", mode, "-o", str(out_dir)]
@@ -415,6 +438,22 @@ def build_cli_argv_from_payload(payload: dict) -> tuple[list[str], Path]:
     if payload.get("text_style"):
         argv += ["--text-style", str(payload["text_style"])]
 
+    upscale = str(payload.get("upscale") or "none").strip().lower()
+    if upscale in ("fast", "ai"):
+        argv += ["--upscale", upscale]
+        if upscale == "ai" and "--download-ai-model" not in argv and "--no-download-ai-model" not in argv:
+            argv.append("--download-ai-model" if payload.get("download_ai_model") else "--no-download-ai-model")
+    if not is_static and payload.get("smooth_interp"):
+        argv.append("--smooth-interp")
+    dither = str(payload.get("dither") or "auto").strip().lower()
+    if dither in ("none", "bayer", "sierra", "floyd"):
+        argv += ["--dither", dither]
+    for ck in ("brightness", "contrast", "saturation", "temperature"):
+        if _present(payload.get(ck)):
+            cv = float(payload[ck])
+            if abs(cv) > 1e-4:
+                argv += [f"--{ck}", str(cv)]
+
     deploy = payload.get("deploy", "local")
     if deploy == "auto-equip":
         argv += ["--upload", "--auto-equip"]
@@ -445,6 +484,13 @@ def _update_job_progress(job: Dict[str, Any], line: str, has_upload: bool) -> No
         pct = 25 + int(round((cur / tot) * 21))
         job["progress"] = max(job["progress"], min(46, pct))
         job["stage"] = f"2/5 AI 动漫抠图 ({cur}/{tot} 帧)"
+        return
+    m_sr = re.search(r"\[AI超分\]\s*进度\s*(\d+)/(\d+)", s)
+    if m_sr:
+        cur, tot = int(m_sr.group(1)), max(1, int(m_sr.group(2)))
+        pct = 16 + int(round((cur / tot) * 8))
+        job["progress"] = max(job["progress"], min(24, pct))
+        job["stage"] = f"1/5 AI 动漫超分 ({cur}/{tot} 帧)"
         return
     if "[1/5]" in s:
         job["progress"] = max(job["progress"], 14)
@@ -769,8 +815,6 @@ def enqueue(payload, draft=False, retry=None):
             payload = dict(payload, deploy="local", duration=min(3, max(.5, seconds)), fps=max(1, min(6, fps)),
                            with_avatar=False)
             deploy = "local"
-        if payload.get("mode") == "vinyl":
-            deploy = "local"
         args, base = build_cli_argv_from_payload(payload)
         folder = (DRAFTS / jid if draft else base.with_name(base.name + "_" + jid[:8])).resolve()
         args[args.index("-o") + 1] = str(folder)
@@ -787,6 +831,7 @@ def enqueue(payload, draft=False, retry=None):
         JOBS[jid] = {"id": jid, "status": "queued", "stage": "排队中", "progress": 0, "name": name,
                      "deploy": deploy, "slot": slot, "draft": draft, "cancel_requested": False,
                      "used_ai": "--blend" in args and args[args.index("--blend")+1] in ("ai", "ai-static"),
+                     "used_sr": "--upscale" in args and args[args.index("--upscale")+1] == "ai",
                      "out_dir": str(folder), "logs": f">>> 输出目录: {folder}\n"}
         if retry:
             prior["replaced"] = True
@@ -869,6 +914,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "version": __version__,
                 "gifsicle": bool(find_gifsicle()),
                 "ai_model": is_model_available(),
+                "sr_model": is_sr_model_available(),
                 "edge_profile": bool(steam_state.get("logged_in")),
                 "steam": steam_state,
                 "steam_auth": dict(STEAM_AUTH),
@@ -995,6 +1041,69 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json(res)
             except Exception as e:
                 self._send_json({"error": str(e)}, 400)
+            return
+
+        if parsed.path == "/api/steam/points-shop/search":
+            qs = parse_qs(parsed.query)
+            q = (qs.get("q") or [""])[0].strip()
+            bg_type = (qs.get("type") or ["all"])[0].strip().lower()
+            lang = (qs.get("lang") or ["zh"])[0].strip().lower()
+            try:
+                limit = int((qs.get("limit") or ["24"])[0])
+            except ValueError:
+                limit = 24
+            try:
+                data = search_points_shop_backgrounds(query=q, bg_type=bg_type, lang=lang, limit=limit)
+                self._send_json({"ok": True, **data})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 502)
+            return
+
+        if parsed.path == "/api/steam/points-shop/thumb":
+            qs = parse_qs(parsed.query)
+            raw_url = (qs.get("url") or [""])[0].strip()
+            pu = urlparse(raw_url)
+            host = (pu.hostname or "").lower()
+            allowed_host = host.endswith(".steamstatic.com") or host.endswith(".akamaihd.net")
+            if pu.scheme != "https" or not allowed_host or "/images/items/" not in (pu.path or ""):
+                self._send_json({"error": "Forbidden thumbnail URL"}, 403)
+                return
+            with SHOP_THUMB_LOCK:
+                cached = SHOP_THUMB_CACHE.get(raw_url)
+            if cached is None:
+                try:
+                    import requests  # type: ignore
+
+                    resp = requests.get(
+                        raw_url,
+                        headers={"User-Agent": "steam-showcase-studio"},
+                        proxies=requests_proxies(None),
+                        timeout=15,
+                    )
+                    resp.raise_for_status()
+                    ctype = (resp.headers.get("Content-Type") or "image/jpeg").split(";", 1)[0].strip()
+                    if not ctype.startswith("image/"):
+                        self._send_json({"error": "Not an image"}, 400)
+                        return
+                    body = resp.content
+                    if len(body) > 8 * 1024 * 1024:
+                        self._send_json({"error": "Image too large"}, 413)
+                        return
+                    cached = (ctype, body)
+                    with SHOP_THUMB_LOCK:
+                        if len(SHOP_THUMB_CACHE) >= 128:
+                            SHOP_THUMB_CACHE.pop(next(iter(SHOP_THUMB_CACHE)))
+                        SHOP_THUMB_CACHE[raw_url] = cached
+                except Exception as e:
+                    self._send_json({"error": str(e)}, 502)
+                    return
+            ctype, body = cached
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         if parsed.path == "/api/steam/bg-preview":

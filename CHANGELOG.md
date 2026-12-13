@@ -4,6 +4,17 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.7] - 2026-12-13
+
+### Added
+- **Vinyl Turntable Finishes & One-Click Favorite Guide Upload/Equip**: Added 4 vinyl disc finishes (`--vinyl-style clean|grooves|tonearm|pulse`, including pressed LP grooves, stationary brushed-metal tonearm, and cover-accent neon audio-wave halo) with live workbench turntable preview. Enabled zero-F12 automated Steam Guide upload (`file_type=9` with song title + `player.txt` description), automatic Steam Favorite click, and one-click auto-equip onto **Favorite Guide Showcase** (`type=15`), plus CLI `--upload` / `--auto-equip` and checkpoint recovery.
+- **2× Anime Super-Resolution (`--upscale fast|ai`)**: Added zero-download offline edge-guided 2× line-art sharpening (`fast`) plus optional **2.38 MB `RealESR-AnimeVideo-v3_x4.onnx`** tiled neural super-resolution (`ai`) with `hf-mirror` → `HuggingFace` fallback, MD5/SHA256 verification, and explicit user download consent.
+- **Lightweight Frame Interpolation, Color Grading & GIF Dither Control**:
+  - `--smooth-interp`: Motion-compensated bidirectional frame interpolation smoothly lifting low-FPS GIFs/WebPs/videos up to `≤24 FPS` while preserving exact loop duration.
+  - `--brightness` / `--contrast` / `--saturation` / `--temperature` (`-50..+50`): Alpha-preserving color grading with live workbench sliders & reset (applies to foreground only in background fusion mode so Steam profile backgrounds remain 1:1 color-matched).
+  - `--dither auto|none|bayer|sierra|floyd`: Selectable GIF dithering strategy (`none` eliminates speckle noise on flat anime cel shading and reduces file size).
+- **Steam Points Shop Background Fitting Room (`points-shop`)**: Built-in zero-login Steam Points Shop background browser & search by game name or keyword (with `All / Animated / Static` filter and SSRF-hardened Steam CDN thumbnail proxy `/api/steam/points-shop/thumb`), allowing one-click live **Try On** directly inside the workbench slice-guide & Profile View preview before buying on Steam.
+
 ## [1.0.6] - 2026-12-13
 
 ### Added

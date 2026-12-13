@@ -47,6 +47,7 @@ from core.compositor import (
     extract_avatar_frames,
     extract_bg_showcase_frames,
     fit_image_to_canvas,
+    grade_frames,
     normalize_bg_frame_for_steam,
     overlay_text_and_watermark,
     slice_frames_for_showcase,
@@ -61,13 +62,16 @@ from core.effects import (
 from core.gif_encoder import (
     EncodeResult, encode_steam_gif, gif_delays, inspect_gif_binary, patch_gif_file, shared_timeline,
 )
-from core.vinyl import cmd_vinyl
+from core.points_shop import search_points_shop_backgrounds
+from core.upscaler import find_existing_sr_model, upscale_frames
+from core.vinyl import VINYL_STYLES, cmd_vinyl
 from core.media import (
     VIDEO_EXTS,
     apply_loop_mode,
     find_best_loop_segment,
     find_ffmpeg,
     find_gifsicle,
+    interpolate_clip_fps,
     load_media,
     probe_video_info,
     resample_clip_fps,
@@ -168,6 +172,7 @@ def _encode_single_slice(
         strict_lock=strict_lock,
         motion_threshold=args.motion_threshold,
         locked_fps=locked_fps,
+        dither_mode=getattr(args, "dither", "auto") or "auto",
     )
 
 
@@ -446,6 +451,29 @@ def cmd_build(args: argparse.Namespace) -> int:
                 max_frames=decode_max_frames,
                 proxy=args.proxy,
             )
+            if not args.static and len(fg_clip.frames) >= 2 and getattr(args, "smooth_interp", False) and not args.draft:
+                fg_clip, ip_info = interpolate_clip_fps(fg_clip, target_fps=min(24.0, float(args.fps or 24.0)), max_frames=args.max_frames)
+                if ip_info.get("applied"):
+                    print(f"      [流畅补帧] 前景 {ip_info['src_fps']}fps -> {ip_info['out_fps']}fps ({ip_info['frames']} 帧)")
+            upscale_mode = getattr(args, "upscale", "none") or "none"
+            if upscale_mode != "none":
+                eff_up = "fast" if (args.draft and upscale_mode == "ai") else upscale_mode
+                up_frames = upscale_frames(
+                    fg_clip.frames,
+                    mode=eff_up,
+                    allow_download=True if args.download_ai_model else (False if args.no_download_ai_model else None),
+                    mirror=args.ai_mirror,
+                    proxy=args.proxy,
+                )
+                if up_frames and up_frames[0].size != fg_clip.frames[0].size:
+                    print(f"      [画质超分] 前景 {fg_clip.frames[0].size[0]}x{fg_clip.frames[0].size[1]} -> {up_frames[0].size[0]}x{up_frames[0].size[1]} ({eff_up})")
+                    fg_clip.frames = up_frames
+            b_val = float(getattr(args, "brightness", 0.0) or 0.0)
+            c_val = float(getattr(args, "contrast", 0.0) or 0.0)
+            s_val = float(getattr(args, "saturation", 0.0) or 0.0)
+            t_val = float(getattr(args, "temperature", 0.0) or 0.0)
+            if any(abs(v) > 1e-4 for v in (b_val, c_val, s_val, t_val)):
+                fg_clip.frames = grade_frames(fg_clip.frames, brightness=b_val, contrast=c_val, saturation=s_val, temperature=t_val)
             if not args.static and len(fg_clip.frames) >= 3 and eff_stab > 0.0:
                 fg_clip, stab_info = stabilize_video_clip(fg_clip, strength=eff_stab)
                 if stab_info["applied"] > 0:
@@ -519,6 +547,29 @@ def cmd_build(args: argparse.Namespace) -> int:
             max_frames=decode_max_frames,
             proxy=args.proxy,
         )
+        if not args.static and len(clip.frames) >= 2 and getattr(args, "smooth_interp", False) and not args.draft:
+            clip, ip_info = interpolate_clip_fps(clip, target_fps=min(24.0, float(args.fps or 24.0)), max_frames=args.max_frames)
+            if ip_info.get("applied"):
+                print(f"      [流畅补帧] {ip_info['src_fps']}fps -> {ip_info['out_fps']}fps ({ip_info['frames']} 帧)")
+        upscale_mode = getattr(args, "upscale", "none") or "none"
+        if upscale_mode != "none":
+            eff_up = "fast" if (args.draft and upscale_mode == "ai") else upscale_mode
+            up_frames = upscale_frames(
+                clip.frames,
+                mode=eff_up,
+                allow_download=True if args.download_ai_model else (False if args.no_download_ai_model else None),
+                mirror=args.ai_mirror,
+                proxy=args.proxy,
+            )
+            if up_frames and up_frames[0].size != clip.frames[0].size:
+                print(f"      [画质超分] {clip.frames[0].size[0]}x{clip.frames[0].size[1]} -> {up_frames[0].size[0]}x{up_frames[0].size[1]} ({eff_up})")
+                clip.frames = up_frames
+        b_val = float(getattr(args, "brightness", 0.0) or 0.0)
+        c_val = float(getattr(args, "contrast", 0.0) or 0.0)
+        s_val = float(getattr(args, "saturation", 0.0) or 0.0)
+        t_val = float(getattr(args, "temperature", 0.0) or 0.0)
+        if any(abs(v) > 1e-4 for v in (b_val, c_val, s_val, t_val)):
+            clip.frames = grade_frames(clip.frames, brightness=b_val, contrast=c_val, saturation=s_val, temperature=t_val)
         if not args.static and len(clip.frames) >= 3 and eff_stab > 0.0:
             clip, stab_info = stabilize_video_clip(clip, strength=eff_stab)
             if stab_info["applied"] > 0:
@@ -958,11 +1009,35 @@ def cmd_cutout(args: argparse.Namespace) -> int:
 
 
 def cmd_download_model(args: argparse.Namespace) -> int:
+    if getattr(args, "sr", False):
+        from core.upscaler import ensure_sr_model
+
+        path = ensure_sr_model(allow_download=True, mirror=args.mirror, proxy=args.proxy)
+        args._json_data = {"sr_model_path": str(path)}
+        print(f"AI 超分模型已就绪: {path}")
+        return 0
     from core.ai_cutout import ensure_model
 
     path = ensure_model(allow_download=True, mirror=args.mirror)
     args._json_data = {"model_path": str(path)}
     print(f"模型已就绪: {path}")
+    return 0
+
+
+def cmd_points_shop(args: argparse.Namespace) -> int:
+    res = search_points_shop_backgrounds(
+        query=args.query,
+        bg_type=args.type,
+        lang=args.lang,
+        limit=args.limit,
+        proxy=args.proxy,
+    )
+    args._json_data = res
+    if not args.json:
+        print(f"Steam 点数商店背景 (关键词='{res['query']}', 类型={res['type']}, 共 {len(res['items'])} 项):")
+        for item in res["items"]:
+            tag = "动态" if item["animated"] else "静态"
+            print(f"  - [{tag}] {item['title']} ({item['game_name']}, {item['point_cost']} 点) -> {item['bg_url']}")
     return 0
 
 
@@ -1012,12 +1087,14 @@ def cmd_info(args: argparse.Namespace) -> int:
     from core.ai_cutout import find_existing_model
 
     model_p = find_existing_model()
+    sr_model_p = find_existing_sr_model()
     env_info: Dict[str, Any] = {
         "version": __version__,
         "python": sys.version.split()[0],
         "ffmpeg": None,
         "gifsicle": find_gifsicle(),
         "ai_model": str(model_p) if model_p else None,
+        "sr_model": str(sr_model_p) if sr_model_p else None,
         "effects_dir": str(resolve_user_effects_dir()),
         "user_effects": discover_user_effects(),
     }
@@ -1068,7 +1145,7 @@ def _classify_error(exc: BaseException) -> Tuple[str, str]:
     msg = str(exc)
     if "[NEED_USER_CONFIRM]" in msg:
         return "NEED_USER_CONFIRM", msg
-    if "[MODEL_NOT_DOWNLOADED]" in msg:
+    if "[MODEL_NOT_DOWNLOADED]" in msg or "[SR_MODEL_NOT_DOWNLOADED]" in msg:
         return "MODEL_NOT_DOWNLOADED", msg
     if isinstance(exc, FileNotFoundError):
         return "FILE_NOT_FOUND", msg
@@ -1094,7 +1171,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"steam-showcase-studio {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
-    v = sub.add_parser("vinyl", parents=[common], help="旋转黑胶唱片 GIF + 播放器文案")
+    v = sub.add_parser("vinyl", parents=[common], help="旋转黑胶唱片 GIF + 播放器文案（支持一键上传装柜至收藏的指南）")
     v.add_argument("-i", "--input", required=True)
     v.add_argument("-o", "--output", required=True)
     v.add_argument("--size", type=int, default=300)
@@ -1102,6 +1179,18 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--fps", type=float, default=20)
     v.add_argument("--start", type=float, default=0)
     v.add_argument("--reverse", action="store_true")
+    v.add_argument("--vinyl-style", choices=list(VINYL_STYLES), default="clean",
+                   help="唱片质感样式: clean(纯净全图) / grooves(黑胶纹路) / tonearm(唱针黑胶) / pulse(声波光环)")
+    v.add_argument("--dither", choices=["auto", "none", "bayer", "sierra", "floyd"], default="auto",
+                   help="GIF 抖动算法（none 适合动漫平涂无麻点）")
+    v.add_argument("--brightness", type=float, default=0.0, help="亮度微调 -50~50")
+    v.add_argument("--contrast", type=float, default=0.0, help="对比度微调 -50~50")
+    v.add_argument("--saturation", type=float, default=0.0, help="饱和度微调 -50~50")
+    v.add_argument("--temperature", type=float, default=0.0, help="色温微调 -50(冷)~50(暖)")
+    v.add_argument("--upload", action="store_true", help="生成后自动上传为 Steam 指南并收藏")
+    v.add_argument("--auto-equip", action="store_true", help="上传并收藏后自动装进「收藏的指南」展柜")
+    v.add_argument("--equip-slot", type=int, default=None, help="指定装配槽位（1 起算）")
+    v.add_argument("--headless", action="store_true", help="静默无头上传")
     for key in ("title", "artist", "lyrics", "length"):
         v.add_argument("--" + key, default="")
     v.set_defaults(func=cmd_vinyl)
@@ -1173,7 +1262,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="破框 3D 视差景深动效强度 0.0~1.0（人物与背景反向微幅视差 + 景深虚化 + 悬浮投影，默认 0.55）")
     b.add_argument("--stabilize", nargs="?", const=0.85, default=0.0, type=float,
                    help="视频轻微稳像 / 背景锁定强度 0.0~1.0（消除轻微运镜抖动，显著减少 GIF 体积，默认 0.85）")
-    b.add_argument("--download-ai-model", action="store_true", help="本地缺少 isnet-anime.onnx 时允许自动下载（国内镜像兜底）")
+    b.add_argument("--upscale", choices=["none", "fast", "ai"], default="none",
+                   help="低清素材 2x 动漫超分: none(关闭) / fast(离线极速锐化) / ai(2.4MB Real-ESRGAN ONNX)")
+    b.add_argument("--smooth-interp", action="store_true",
+                   help="低帧率动图/视频轻量运动补偿补帧（平滑提升至 <=24fps）")
+    b.add_argument("--brightness", type=float, default=0.0, help="前景/画面亮度微调 -50~50")
+    b.add_argument("--contrast", type=float, default=0.0, help="前景/画面对比度微调 -50~50")
+    b.add_argument("--saturation", type=float, default=0.0, help="前景/画面饱和度微调 -50~50")
+    b.add_argument("--temperature", type=float, default=0.0, help="前景/画面色温微调 -50(冷)~50(暖)")
+    b.add_argument("--dither", choices=["auto", "none", "bayer", "sierra", "floyd"], default="auto",
+                   help="GIF 抖动算法: auto(默认) / none(二次元平涂零麻点) / bayer(锐利网格) / sierra / floyd(渐变平滑)")
+    b.add_argument("--download-ai-model", action="store_true", help="本地缺少 AI 模型时允许自动下载（国内镜像兜底）")
     b.add_argument("--no-download-ai-model", action="store_true", help="禁止自动下载 AI 抠图模型")
     b.add_argument("--ai-mirror", choices=["auto", "hf-mirror", "gh-proxy", "github"], default="auto",
                    help="AI 模型下载源（默认 auto: hf-mirror → gh-proxy → GitHub）")
@@ -1246,7 +1345,7 @@ def build_parser() -> argparse.ArgumentParser:
     # upload
     up = sub.add_parser("upload", parents=[common], help="零 F12 全自动批量上传已生成的展柜目录到 Steam（Edge 持久登录）")
     up.add_argument("dir", help="包含 manifest.json / GIF 切片的输出目录")
-    up.add_argument("-m", "--mode", choices=["featured", "artwork", "screenshot", "workshop", "guide"], default=None,
+    up.add_argument("-m", "--mode", choices=["featured", "artwork", "screenshot", "workshop", "guide", "vinyl"], default=None,
                     help="覆盖 manifest.json 中的展柜类型")
     up.add_argument("--upload-title", default=None, help="自定义作品标题（默认空白隐藏标题）")
     up.add_argument("--keep-title", action="store_true", help="不使用空白标题脚本")
@@ -1262,7 +1361,7 @@ def build_parser() -> argparse.ArgumentParser:
     # equip
     eq = sub.add_parser("equip", parents=[common], help="将 uploaded_items.json 中已上传的作品自动装进 Steam 展柜并保存")
     eq.add_argument("dir", help="包含 uploaded_items.json 的输出目录")
-    eq.add_argument("-m", "--mode", choices=["featured", "artwork", "screenshot", "workshop", "guide"], default=None)
+    eq.add_argument("-m", "--mode", choices=["featured", "artwork", "screenshot", "workshop", "guide", "vinyl"], default=None)
     eq.add_argument("--equip-slot", type=int, default=None, help="指定装配到第几个展柜槽位（1 起算，默认复用同类型或首个空位）")
     eq.add_argument("--dry-run", action="store_true", help="仅探测目标展柜槽位，不写入也不保存")
     eq.set_defaults(func=cmd_equip)
@@ -1296,10 +1395,19 @@ def build_parser() -> argparse.ArgumentParser:
     co.set_defaults(func=cmd_cutout)
 
     # download-model
-    dm = sub.add_parser("download-model", parents=[common], help="主动下载 isnet-anime.onnx 动漫抠图模型（内置国内镜像兜底 + MD5 校验）")
-    dm.add_argument("--mirror", choices=["auto", "hf-mirror", "gh-proxy", "github"], default="auto",
-                    help="下载源（默认 auto: hf-mirror → gh-proxy → GitHub）")
+    dm = sub.add_parser("download-model", parents=[common], help="主动下载 AI 动漫抠图 / 2x 超分 ONNX 模型（国内镜像兜底 + 校验）")
+    dm.add_argument("--sr", action="store_true", help="下载 2.4MB RealESR-AnimeVideo-v3 2x 超分模型而非抠图模型")
+    dm.add_argument("--mirror", choices=["auto", "hf-mirror", "gh-proxy", "github", "huggingface"], default="auto",
+                    help="下载源（默认 auto: 优先国内镜像）")
     dm.set_defaults(func=cmd_download_model)
+
+    # points-shop
+    ps = sub.add_parser("points-shop", parents=[common], help="搜索 Steam 点数商店个人资料动态/静态背景直链")
+    ps.add_argument("-q", "--query", default="", help="游戏名或背景关键词（留空返回热门精选）")
+    ps.add_argument("--type", choices=["all", "animated", "static"], default="all", help="筛选动态或静态背景")
+    ps.add_argument("--lang", choices=["zh", "en", "ja", "ru"], default="zh", help="返回标题语言")
+    ps.add_argument("--limit", type=int, default=24, help="最大返回条数（默认 24）")
+    ps.set_defaults(func=cmd_points_shop)
 
     # check-login
     cl = sub.add_parser("check-login", parents=[common], help="静默检查本地 Steam 登录态是否有效")

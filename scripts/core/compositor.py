@@ -745,3 +745,54 @@ def slice_frames_for_showcase(frames: List[Image.Image], spec: ShowcaseSpec) -> 
         for s in spec.slices:
             result[s.name].append(f.crop((s.x, 0, s.x + s.width, ch)))
     return result
+
+
+def grade_frames(
+    frames: List[Image.Image],
+    brightness: float = 0.0,
+    contrast: float = 0.0,
+    saturation: float = 0.0,
+    temperature: float = 0.0,
+) -> List[Image.Image]:
+    """Alpha-preserving color grading (`-50..+50` per channel) for foreground/showcase tone matching."""
+    b = max(-50.0, min(50.0, float(brightness or 0.0)))
+    c = max(-50.0, min(50.0, float(contrast or 0.0)))
+    s = max(-50.0, min(50.0, float(saturation or 0.0)))
+    t = max(-50.0, min(50.0, float(temperature or 0.0)))
+    if not frames or (abs(b) < 1e-4 and abs(c) < 1e-4 and abs(s) < 1e-4 and abs(t) < 1e-4):
+        return frames
+
+    b_shift = b * 1.4  # -70..+70 luminance offset
+    c_gain = 1.0 + (c / 65.0)  # ~0.23..1.77 contrast multiplier
+    s_gain = max(0.0, 1.0 + (s / 50.0))  # 0.0 (grayscale)..2.0 (vivid)
+    # Warm (+t) boosts R and reduces B; Cool (-t) boosts B and reduces R
+    r_gain = 1.0 + (t / 140.0)
+    g_gain = 1.0 + (t / 420.0)
+    b_gain = 1.0 - (t / 130.0)
+
+    cache: Dict[int, Image.Image] = {}
+    out: List[Image.Image] = []
+    for f in frames:
+        fid = id(f)
+        if fid in cache:
+            out.append(cache[fid])
+            continue
+        rgba = f.convert("RGBA")
+        arr = np.asarray(rgba, dtype=np.float32)
+        rgb = arr[..., :3]
+        if abs(b) >= 1e-4:
+            rgb = rgb + b_shift
+        if abs(c) >= 1e-4:
+            rgb = (rgb - 127.5) * c_gain + 127.5
+        if abs(s) >= 1e-4:
+            lum = (0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2])[..., None]
+            rgb = lum + (rgb - lum) * s_gain
+        if abs(t) >= 1e-4:
+            rgb = np.stack([rgb[..., 0] * r_gain, rgb[..., 1] * g_gain, rgb[..., 2] * b_gain], axis=-1)
+        res = np.empty_like(arr, dtype=np.uint8)
+        res[..., :3] = np.clip(rgb, 0.0, 255.0).astype(np.uint8)
+        res[..., 3] = arr[..., 3].astype(np.uint8)
+        graded = Image.fromarray(res, mode="RGBA")
+        cache[fid] = graded
+        out.append(graded)
+    return out

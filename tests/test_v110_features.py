@@ -1,0 +1,289 @@
+"""Tests for Feature 1 (vinyl styles & auto-upload), Feature 5 (upscale/interp/grade/dither),
+and Feature 6 (Steam Points Shop background search & try-on)."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import steam_showcase as cli
+import studio
+from core import compositor, gif_encoder, media, points_shop, uploader, upscaler, vinyl
+
+
+class TestV110Features(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.art_path = self.tmp / "art.png"
+        im = Image.new("RGBA", (120, 120), (45, 85, 160, 255))
+        draw = ImageDraw.Draw(im)
+        draw.rectangle((30, 20, 90, 95), fill=(235, 110, 90, 255))
+        draw.ellipse((45, 35, 75, 65), fill=(245, 240, 220, 255))
+        im.save(self.art_path)
+        self.art = im
+
+    # --- Feature 1: Vinyl styles + Favorite Guide auto-upload/equip ---
+    def test_vinyl_styles_grooves_tonearm_and_pulse(self):
+        clean_f = list(vinyl.render_records([self.art], 120, 4, style="clean"))
+        grooves_f = list(vinyl.render_records([self.art], 120, 4, style="grooves"))
+        tonearm_f = list(vinyl.render_records([self.art], 120, 4, style="tonearm"))
+        pulse_f = list(vinyl.render_records([self.art], 120, 4, style="pulse"))
+
+        # Distinct visual output across styles
+        self.assertNotEqual(clean_f[0].tobytes(), grooves_f[0].tobytes())
+        self.assertNotEqual(grooves_f[0].tobytes(), tonearm_f[0].tobytes())
+        self.assertNotEqual(grooves_f[0].tobytes(), pulse_f[0].tobytes())
+
+        # Outer top-left corner stays strictly transparent across all styles
+        for seq in (clean_f, grooves_f, tonearm_f, pulse_f):
+            self.assertEqual(seq[0].getpixel((0, 0))[3], 0)
+            self.assertEqual(seq[0].getpixel((60, 60))[3], 255)
+
+        # Tonearm pivot sits in upper-right corner (non-transparent pixel where grooves is transparent)
+        self.assertEqual(grooves_f[0].getpixel((105, 16))[3], 0)
+        self.assertGreater(tonearm_f[0].getpixel((105, 16))[3], 180)
+
+        # Pulse ring animates around outer rim across frames
+        self.assertNotEqual(pulse_f[0].tobytes(), pulse_f[1].tobytes())
+
+    def test_vinyl_auto_upload_and_favorite_guide_equip(self):
+        out = self.tmp / "vinyl_out"
+        rc = cli.main([
+            "vinyl", "-i", str(self.art_path), "-o", str(out),
+            "--size", "120", "--duration", "1", "--fps", "8",
+            "--vinyl-style", "pulse", "--title", "Night Sakura", "--artist", "Lo-Fi",
+        ])
+        self.assertEqual(rc, 0)
+        mf = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(mf["vinyl_style"], "pulse")
+        self.assertEqual(mf["guide_title"], "Night Sakura")
+        self.assertEqual(uploader.SHOWCASE_TYPE_IDS["vinyl"], "15")
+
+        browser = MagicMock()
+        with (
+            patch.object(uploader, "_ensure_playwright", return_value=MagicMock()),
+            patch.object(uploader, "_launch_persistent_edge", return_value=browser),
+            patch.object(uploader, "_get_steam_login_cookie_id", return_value="steam123"),
+            patch.object(uploader, "_extract_steam_identity", return_value={}),
+            patch.object(uploader, "_capture_error_screenshot"),
+            patch.object(uploader, "_upload_single_file", return_value={"file": "record.gif", "id": "999001", "url": "https://steamcommunity.com/sharedfiles/filedetails/?id=999001"}) as mock_up,
+            patch.object(uploader, "_equip_on_page", return_value={"slot_number": 1, "cfg_key": "15_0", "item_ids": ["999001"]}) as mock_eq,
+        ):
+            uploaded = uploader.upload_showcase_dir(out, headless=True, auto_equip=True, equip_slot=1)
+            self.assertEqual(len(uploaded), 1)
+            self.assertEqual(mock_up.call_args.kwargs["mode"], "vinyl")
+            self.assertEqual(mock_up.call_args.kwargs["custom_title"], "Night Sakura")
+            self.assertIn("Night Sakura", mock_up.call_args.kwargs["description"])
+            self.assertEqual(mock_eq.call_args.kwargs["mode"], "vinyl")
+            self.assertEqual(mock_eq.call_args.kwargs["item_ids"], ["999001"])
+
+    # --- Feature 5: 2x Anime Upscale + Frame Interpolation + Color Grading + GIF Dither ---
+    def test_fast_upscaler_preserves_alpha_and_doubles_resolution(self):
+        small = Image.new("RGBA", (100, 80), (0, 0, 0, 0))
+        ImageDraw.Draw(small).rectangle((20, 15, 80, 65), fill=(210, 90, 120, 255))
+        up = upscaler.upscale_frames([small], mode="fast")[0]
+        self.assertEqual(up.size, (200, 160))
+        self.assertEqual(up.getpixel((0, 0))[3], 0)
+        self.assertEqual(up.getpixel((100, 80))[3], 255)
+
+    def test_ai_upscaler_consent_and_tiled_stitch(self):
+        with patch.object(upscaler, "find_existing_sr_model", return_value=None):
+            with self.assertRaises(RuntimeError) as ctx:
+                upscaler.ensure_sr_model(allow_download=False)
+            self.assertIn("SR_MODEL_NOT_DOWNLOADED", str(ctx.exception))
+
+        # Mock a 4x ONNX session to verify tiled stitching on an image larger than tile_size
+        fake_sess = MagicMock()
+        fake_inp = MagicMock()
+        fake_inp.name = "input"
+        fake_out = MagicMock()
+        fake_out.name = "output"
+        fake_sess.get_inputs.return_value = [fake_inp]
+        fake_sess.get_outputs.return_value = [fake_out]
+
+        def fake_run(_outs, feed):
+            x = feed["input"]  # (1, 3, H, W)
+            return [np.repeat(np.repeat(x, 4, axis=2), 4, axis=3)]
+
+        fake_sess.run.side_effect = fake_run
+        arr = np.full((60, 80, 3), 128, dtype=np.uint8)
+        stitched = upscaler._infer_sr_tiled(fake_sess, arr, tile_size=32, tile_pad=8)
+        self.assertEqual(stitched.shape, (240, 320, 3))
+        self.assertTrue(np.all(stitched == 128))
+
+    def test_lightweight_frame_interpolation(self):
+        f0 = Image.new("RGBA", (64, 64), (20, 40, 80, 255))
+        ImageDraw.Draw(f0).rectangle((10, 20, 26, 36), fill=(255, 255, 255, 255))
+        f1 = Image.new("RGBA", (64, 64), (20, 40, 80, 255))
+        ImageDraw.Draw(f1).rectangle((16, 20, 32, 36), fill=(255, 255, 255, 255))
+        clip = media.MediaClip(frames=[f0, f1, f0, f1], durations_ms=[125.0] * 4, source_path=self.art_path, source_kind="gif", original_size=(64, 64))
+        out_clip, info = media.interpolate_clip_fps(clip, target_fps=24.0)
+        self.assertTrue(info["applied"])
+        self.assertEqual(len(out_clip.frames), 8)
+        self.assertAlmostEqual(sum(out_clip.durations_ms), sum(clip.durations_ms), places=2)
+
+        # Already 24fps clip is left untouched
+        fast_clip = media.MediaClip(frames=[f0] * 6, durations_ms=[40.0] * 6, source_path=self.art_path, source_kind="gif", original_size=(64, 64))
+        _, fast_info = media.interpolate_clip_fps(fast_clip, target_fps=24.0)
+        self.assertFalse(fast_info["applied"])
+
+    def test_color_grading_and_gif_dither_modes(self):
+        src = Image.new("RGBA", (40, 40), (0, 0, 0, 0))
+        ImageDraw.Draw(src).rectangle((10, 10, 30, 30), fill=(180, 90, 60, 255))
+
+        # Desaturate (-50 -> pure grayscale), alpha preserved
+        gray = compositor.grade_frames([src], saturation=-50)[0]
+        r, g, b, a = gray.getpixel((20, 20))
+        self.assertEqual(a, 255)
+        self.assertEqual(gray.getpixel((0, 0))[3], 0)
+        self.assertLessEqual(max(abs(r - g), abs(g - b)), 2)
+
+        # Warm temperature boosts red relative to blue; cool does the reverse
+        warm = compositor.grade_frames([src], temperature=40)[0].getpixel((20, 20))
+        cool = compositor.grade_frames([src], temperature=-40)[0].getpixel((20, 20))
+        self.assertGreater(warm[0] - warm[2], cool[0] - cool[2])
+
+        # GIF dither mode propagation
+        frames = [Image.new("RGB", (48, 48), (i * 30, 90, 150)) for i in range(4)]
+        res_none = gif_encoder.encode_steam_gif(frames, self.tmp / "none.gif", fps=8, dither_mode="none")
+        res_floyd = gif_encoder.encode_steam_gif(frames, self.tmp / "floyd.gif", fps=8, dither_mode="floyd")
+        self.assertIn("none", res_none.dither)
+        self.assertIn("floyd_steinberg", res_floyd.dither)
+
+    def test_build_cli_with_upscale_grade_and_dither(self):
+        out = self.tmp / "built"
+        rc = cli.main([
+            "build", "-m", "featured", "-i", str(self.art_path), "-o", str(out),
+            "--duration", "1", "--fps", "8", "--effect", "breathe",
+            "--upscale", "fast", "--brightness", "10", "--temperature", "15", "--dither", "none",
+        ])
+        self.assertEqual(rc, 0)
+        self.assertTrue((out / "featured_artwork.gif").is_file())
+        mf = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertIn("none", mf["files"][0]["dither"])
+
+    # --- Feature 6: Steam Points Shop Search & Try-On ---
+    def test_points_shop_normalization_and_search_merge(self):
+        sample_anim = {
+            "appid": 1091500,
+            "defid": 121148,
+            "community_item_class": 3,
+            "point_cost": "2000",
+            "active": True,
+            "community_item_data": {
+                "item_title": "消费主义",
+                "item_image_large": "thumb.jpg",
+                "item_movie_webm": "bg.webm",
+                "animated": True,
+            },
+        }
+        sample_static = {
+            "appid": 367520,
+            "defid": 77777,
+            "community_item_class": 3,
+            "point_cost": "500",
+            "active": True,
+            "community_item_data": {
+                "item_title": "Dirtmouth",
+                "item_image_large": "static.jpg",
+                "animated": False,
+            },
+        }
+        sample_avatar = {
+            "appid": 1091500,
+            "defid": 99999,
+            "community_item_class": 11,  # avatar frame -> must be filtered out!
+            "point_cost": "1000",
+            "active": True,
+            "community_item_data": {"item_title": "Frame", "item_image_large": "a.png"},
+        }
+
+        norm_a = points_shop.normalize_reward_definition(sample_anim)
+        self.assertIsNotNone(norm_a)
+        self.assertTrue(norm_a["animated"])
+        self.assertTrue(norm_a["bg_url"].endswith("/1091500/bg.webm"))
+        self.assertEqual(norm_a["shop_url"], "https://store.steampowered.com/points/shop/reward/121148")
+        self.assertIsNone(points_shop.normalize_reward_definition(sample_avatar))
+
+        with (
+            patch.object(points_shop, "_query_reward_items", side_effect=[[sample_static, sample_avatar], [sample_anim, sample_static]]),
+            patch.object(points_shop, "_search_store_appids", return_value={1091500: "赛博朋克 2077"}),
+        ):
+            res_all = points_shop.search_points_shop_backgrounds(query="赛博朋克", bg_type="all", lang="zh", use_cache=False)
+            self.assertEqual(len(res_all["items"]), 2)
+            # Animated sorted first in 'all' view
+            self.assertTrue(res_all["items"][0]["animated"])
+            self.assertEqual(res_all["items"][0]["game_name"], "赛博朋克 2077")
+
+        with (
+            patch.object(points_shop, "_query_reward_items", return_value=[sample_anim, sample_static]),
+            patch.object(points_shop, "_search_store_appids", return_value={}),
+        ):
+            res_anim = points_shop.search_points_shop_backgrounds(query="test", bg_type="animated", use_cache=False)
+            self.assertEqual([x["defid"] for x in res_anim["items"]], [121148])
+
+    def test_studio_payload_forwards_quality_and_grade_flags(self):
+        studio.register_allowed_file(self.art_path)
+        argv, _ = studio.build_cli_argv_from_payload({
+            "input_path": str(self.art_path),
+            "mode": "artwork",
+            "upscale": "ai",
+            "download_ai_model": True,
+            "smooth_interp": True,
+            "dither": "none",
+            "brightness": 12,
+            "contrast": -5,
+            "saturation": 18,
+            "temperature": -10,
+            "deploy": "local",
+        })
+        parsed = cli.build_parser().parse_args(argv)
+        self.assertEqual(parsed.upscale, "ai")
+        self.assertTrue(parsed.download_ai_model)
+        self.assertTrue(parsed.smooth_interp)
+        self.assertEqual(parsed.dither, "none")
+        self.assertEqual(parsed.brightness, 12.0)
+        self.assertEqual(parsed.contrast, -5.0)
+        self.assertEqual(parsed.saturation, 18.0)
+        self.assertEqual(parsed.temperature, -10.0)
+
+    def test_points_shop_thumb_proxy_blocks_ssrf(self):
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        import threading
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), studio.StudioHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            for bad in (
+                "http://127.0.0.1/secret",
+                "https://evil.example.com/images/items/10/a.jpg",
+                "https://shared.fastly.steamstatic.com/not_items/a.jpg",
+            ):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/steam/points-shop/thumb?url={bad}",
+                    headers={"Host": f"127.0.0.1:{port}"},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=5)
+                self.assertEqual(ctx.exception.code, 403)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1338,7 +1338,7 @@
   #task-list .studio-row {padding:10px 0;border-top:1px solid var(--border)}
   #task-list .grow {overflow-wrap:anywhere}
   #task-list small {display:block;color:var(--text-2);margin-top:4px}
-  [hidden], body.vinyl #slice-card,body.vinyl .paper-stack-card,body.vinyl .info-card,body.vinyl #preview-tools,
+  [hidden], body.vinyl #slice-card,body.vinyl .paper-stack-card,body.vinyl #preview-tools,
   body:not(.vinyl) #vinyl-tools {display:none!important}
   #compare {display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;text-align:center;background:var(--input-bg);
     border-radius:14px;margin-top:10px;padding:14px;font-size:12px}
@@ -1351,14 +1351,54 @@
     display:flex;align-items:center;gap:22px;padding:18px;flex-wrap:wrap}
   #player {white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.8 system-ui;flex:1;min-width:145px}
   #disc {position:relative;flex:none;width:170px;height:170px;border-radius:50%;overflow:hidden;
-    background:#17181b;box-shadow:0 6px 10px #0006}
+    background:#17181b;box-shadow:0 6px 10px #0006;transition:box-shadow .25s ease}
   #disc img,#disc video {display:block;width:100%;height:100%;object-fit:cover;animation:spinDisc 6s linear infinite}
   #disc::before {content:'';position:absolute;inset:0;z-index:1;border-radius:50%;pointer-events:none;
     box-shadow:inset 0 0 0 1px #0009;
     background:conic-gradient(transparent 3%,#fff4 11%,transparent 20% 53%,#fff4 61%,transparent 70%),
       repeating-radial-gradient(circle,#0001 0 1px,transparent 1px 2px);
     mask-image:radial-gradient(circle closest-side,transparent 55%,black)}
+  #disc[data-style="grooves"]::before,#disc[data-style="tonearm"]::before,#disc[data-style="pulse"]::before {
+    box-shadow:inset 0 0 0 4px rgba(10,12,16,.88);
+    background:conic-gradient(transparent 2%,#fff6 10%,transparent 19% 52%,#fff5 60%,transparent 70%),
+      repeating-radial-gradient(circle,rgba(0,0,0,.22) 0 1px,transparent 1px 2.6px);
+    mask-image:radial-gradient(circle closest-side,transparent 36%,black)}
+  #disc[data-style="tonearm"] {overflow:visible}
+  #disc[data-style="tonearm"] img,#disc[data-style="tonearm"] video {border-radius:50%}
+  #disc[data-style="tonearm"]::after {content:'';position:absolute;inset:0;z-index:3;pointer-events:none;
+    background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Cdefs%3E%3Cfilter id='s'%3E%3CfeDropShadow dx='2' dy='3' stdDeviation='2.5' flood-opacity='.55'/%3E%3C/filter%3E%3C/defs%3E%3Cg filter='url(%23s)'%3E%3Ccircle cx='175' cy='27' r='13.5' fill='%23181b22' stroke='%238c96a8' stroke-width='1.5'/%3E%3Ccircle cx='175' cy='27' r='8.2' fill='%23d4dce8' stroke='%235c6676' stroke-width='1'/%3E%3Ccircle cx='175' cy='27' r='3.2' fill='%232a2e38'/%3E%3Cpath d='M175 27 L169 89 L145 123' fill='none' stroke='%23ced7e6' stroke-width='4.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M174.5 26.5 L168.5 88.5 L144.5 122.5' fill='none' stroke='%23f4f8ff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cg transform='translate(145 123) rotate(125)'%3E%3Crect x='-4' y='-5' width='12' height='10' rx='1.5' fill='%231e222a' stroke='%23e4eaf4' stroke-width='1'/%3E%3Ccircle cx='3.5' cy='0' r='1.7' fill='%23e84c4f'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")}
+  #disc[data-style="pulse"] {box-shadow:0 0 0 4px rgba(232,76,79,.75),0 0 22px rgba(232,76,79,.62);animation:pulseHalo 2.4s ease-in-out infinite}
+  @keyframes pulseHalo {0%,100%{box-shadow:0 0 0 3px rgba(232,76,79,.65),0 0 16px rgba(232,76,79,.5)}50%{box-shadow:0 0 0 6px rgba(244,114,182,.85),0 0 28px rgba(232,76,79,.8)}}
   @keyframes spinDisc {to {transform:rotate(360deg)}}
+  .quality-details {border-top:1px solid var(--border);padding-top:12px;margin-top:4px}
+  .quality-details > summary {cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;font-size:13.5px;font-weight:600;color:var(--text);user-select:none}
+  .quality-details > summary::-webkit-details-marker {display:none}
+  .quality-details > summary::after {content:'▸';color:var(--text-2);transition:transform .2s}
+  .quality-details[open] > summary::after {transform:rotate(90deg)}
+  .grade-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px 16px;margin-top:10px}
+  .grade-item {display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-2)}
+  .grade-item-head {display:flex;justify-content:space-between;align-items:center}
+  .grade-item input[type="range"] {width:100%;accent-color:var(--accent)}
+  .tryon-chip {display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--accent-soft);color:var(--text);font-size:12px;margin-top:6px;flex-wrap:wrap}
+  .tryon-chip a {color:var(--accent);font-weight:600;text-decoration:none}
+  .tryon-chip a:hover {text-decoration:underline}
+  .shop-modal {max-width:780px;width:94vw}
+  .shop-bar {display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+  .shop-bar input {flex:1;min-width:180px}
+  .shop-tags {display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+  .shop-tag {padding:4px 10px;border-radius:999px;border:1px solid var(--border);background:var(--input-bg);color:var(--text-2);font-size:12px;cursor:pointer}
+  .shop-tag:hover,.shop-tag.active {border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  .shop-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:12px;max-height:430px;overflow:auto;padding:2px}
+  .shop-card {border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--surface);display:flex;flex-direction:column}
+  .shop-thumb {position:relative;aspect-ratio:16/9;background:#0e1218;overflow:hidden}
+  .shop-thumb img {width:100%;height:100%;object-fit:cover;display:block}
+  .shop-badge {position:absolute;top:7px;left:7px;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(15,23,42,.82);color:#fff}
+  .shop-badge.anim {background:rgba(232,76,79,.92)}
+  .shop-body {padding:9px 10px;display:flex;flex-direction:column;gap:6px;flex:1}
+  .shop-title {font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .shop-meta {font-size:11.5px;color:var(--text-2);display:flex;justify-content:space-between;gap:6px}
+  .shop-actions {display:flex;gap:6px;margin-top:auto}
+  .shop-actions .btn {flex:1;justify-content:center}
   @media(max-width:620px){.nav-list{overflow-x:auto}.nav-item{flex-shrink:0}.studio-pad{padding:12px}
     #compare img,#compare video{height:140px}.record-card{justify-content:center}}
 </style>
@@ -1537,6 +1577,12 @@
             <select id="v-size"><option>150</option><option selected>300</option><option>450</option></select> px
             <input type="number" id="v-duration" min="1" max="15" step=".5" value="6" aria-label="Seconds"> s
             <input type="number" id="v-fps" min="6" max="30" value="20" aria-label="FPS"> FPS
+            <select class="compact-select" id="v-finish" aria-label="Vinyl Finish">
+              <option value="clean" data-i18n="vstyle_clean">纯净全图</option>
+              <option value="grooves" data-i18n="vstyle_grooves">黑胶纹路</option>
+              <option value="tonearm" data-i18n="vstyle_tonearm">唱针黑胶</option>
+              <option value="pulse" data-i18n="vstyle_pulse">声波光环</option>
+            </select>
             <label><input type="checkbox" id="v-reverse"> <span data-i18n="reverse"></span></label>
           </div>
           <div class="studio-row">
@@ -1556,6 +1602,7 @@
               <div class="block-hint num" id="slice-hint">切线仅作构图参考，不会写入成品</div>
             </div>
             <div class="slice-tools">
+              <button class="btn btn-ghost btn-compact" id="btn-open-shop-top" type="button" onclick="openPointsShopModal()" data-i18n="btn_points_shop">点数商店试衣间</button>
               <button class="btn btn-ghost btn-compact" id="btn-load-steam-bg" type="button" onclick="loadSteamBgBackdrop()" style="display:none;" data-i18n="btn_load_bg">载入主页背景</button>
               <div class="seg-control seg-compact" id="crop-seg">
                 <button class="seg-btn active" data-val="" data-i18n="crop_orig">原比例</button>
@@ -1676,15 +1723,19 @@
             <div class="sub-area hidden" id="cutout-area">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
                 <span style="font-size:12.5px;color:var(--text-2);" data-i18n="lbl_bg_src">融合背景来源</span>
-                <div class="seg-control" id="bg-seg">
-                  <button class="seg-btn active" data-val="auto" data-i18n="bg_auto">同步我当前 Steam 主页</button>
-                  <button class="seg-btn" data-val="custom" data-i18n="bg_custom">自定义文件 / 直链</button>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <div class="seg-control" id="bg-seg">
+                    <button class="seg-btn active" data-val="auto" data-i18n="bg_auto">同步我当前 Steam 主页</button>
+                    <button class="seg-btn" data-val="custom" data-i18n="bg_custom">自定义文件 / 直链</button>
+                  </div>
+                  <button class="btn btn-secondary btn-compact" id="btn-open-shop" type="button" onclick="openPointsShopModal()" data-i18n="btn_points_shop">点数商店试衣间</button>
                 </div>
               </div>
 
               <div class="field-wrap" id="custom-bg-wrap" style="display:none;">
                 <span data-i18n="lbl_bg_custom">背景路径或 Steam 背景直链</span>
                 <input type="text" id="opt-bg-custom" data-i18n-ph="ph_bg_custom" placeholder="粘贴本地 .webm / .jpg 路径或 Steam CDN 链接">
+                <div id="tryon-active-bar" class="tryon-chip" hidden></div>
               </div>
 
               <div class="field-row">
@@ -1743,6 +1794,46 @@
               </div>
             </div>
           </div>
+
+          <!-- 画质增强、补帧、调色与 GIF 抖动（默认折叠，零杂乱） -->
+          <details class="quality-details" id="quality-panel">
+            <summary><span data-i18n="qual_title">画质增强、补帧与调色微调</span></summary>
+            <div style="display:flex;flex-direction:column;gap:12px;padding-top:12px;">
+              <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;">
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--text);white-space:nowrap;">
+                  <span style="color:var(--text-2);" data-i18n="lbl_upscale">2× 动漫超分</span>
+                  <select class="compact-select" id="opt-upscale">
+                    <option value="none" data-i18n="up_none">关闭</option>
+                    <option value="fast" data-i18n="up_fast">2× 快速锐化（离线）</option>
+                    <option value="ai" data-i18n="up_ai">2× AI 动漫超分（2.4MB）</option>
+                  </select>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--text);white-space:nowrap;">
+                  <span style="color:var(--text-2);" data-i18n="lbl_dither">GIF 抖动</span>
+                  <select class="compact-select" id="opt-dither">
+                    <option value="auto" data-i18n="dith_auto">智能默认</option>
+                    <option value="none" data-i18n="dith_none">无抖动（二次元平涂更净）</option>
+                    <option value="bayer" data-i18n="dith_bayer">Bayer 锐利网格</option>
+                    <option value="sierra" data-i18n="dith_sierra">Sierra 经典均衡</option>
+                    <option value="floyd" data-i18n="dith_floyd">Floyd 平滑渐变</option>
+                  </select>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:10px;font-size:13px;color:var(--text);cursor:pointer;">
+                  <span class="switch"><input type="checkbox" id="opt-smooth-interp"><span class="switch-track"></span></span>
+                  <span data-i18n="sw_smooth_interp">低帧流畅补帧（≤24 FPS）</span>
+                </label>
+              </div>
+              <div class="grade-grid">
+                <label class="grade-item"><span class="grade-item-head"><span data-i18n="lbl_brightness">亮度</span><output id="val-brightness">0</output></span><input type="range" id="opt-brightness" min="-50" max="50" step="1" value="0"></label>
+                <label class="grade-item"><span class="grade-item-head"><span data-i18n="lbl_contrast">对比度</span><output id="val-contrast">0</output></span><input type="range" id="opt-contrast" min="-50" max="50" step="1" value="0"></label>
+                <label class="grade-item"><span class="grade-item-head"><span data-i18n="lbl_saturation">饱和度</span><output id="val-saturation">0</output></span><input type="range" id="opt-saturation" min="-50" max="50" step="1" value="0"></label>
+                <label class="grade-item"><span class="grade-item-head"><span data-i18n="lbl_temperature">色温</span><output id="val-temperature">0</output></span><input type="range" id="opt-temperature" min="-50" max="50" step="1" value="0"></label>
+              </div>
+              <div style="display:flex;justify-content:flex-end;">
+                <button class="btn btn-ghost btn-compact" type="button" id="btn-reset-grade" data-i18n="btn_reset_grade">重置调色</button>
+              </div>
+            </div>
+          </details>
         </section>
 
         <!-- 3. 信息卡片：交付方式 & Steam 账号 -->
@@ -1847,6 +1938,38 @@
         <button class="btn btn-secondary" type="button" onclick="closeQrLoginModal()" data-i18n="qr_close">关闭</button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- 玻璃拟态浮层 4：Steam 点数商店背景试衣间 -->
+<div class="overlay-scrim" id="shop-scrim" onclick="if(event.target===this) closeModal('shop-scrim')">
+  <div class="glass-modal shop-modal">
+    <div class="block-head">
+      <div>
+        <h3 class="modal-title" data-i18n="shop_title">Steam 点数商店背景试衣间</h3>
+        <div class="block-hint" style="margin-top:4px;" data-i18n="shop_hint">按游戏名或关键词搜索点数商店动态/静态背景，点「试穿」直接套进工作台预览上身效果</div>
+      </div>
+      <button class="btn btn-secondary btn-compact" type="button" onclick="closeModal('shop-scrim')" data-i18n="qr_close">关闭</button>
+    </div>
+    <div class="shop-bar">
+      <input type="text" id="shop-query" data-i18n-ph="ph_shop_query" placeholder="输入游戏名或关键词（如 赛博朋克 / 樱花 / NieR）">
+      <div class="seg-control seg-compact" id="shop-type-seg">
+        <button class="seg-btn active" type="button" data-val="all" data-i18n="shop_all">全部</button>
+        <button class="seg-btn" type="button" data-val="animated" data-i18n="shop_anim">仅动态</button>
+        <button class="seg-btn" type="button" data-val="static" data-i18n="shop_static">仅静态</button>
+      </div>
+      <button class="btn btn-primary btn-compact" type="button" id="btn-shop-search" data-i18n="btn_search">搜索</button>
+    </div>
+    <div class="shop-tags" id="shop-tags">
+      <button class="shop-tag active" type="button" data-q="" data-i18n="tag_featured">热门精选</button>
+      <button class="shop-tag" type="button" data-q="Cyberpunk 2077">Cyberpunk 2077</button>
+      <button class="shop-tag" type="button" data-q="sakura">Sakura / 樱花</button>
+      <button class="shop-tag" type="button" data-q="NieR">NieR</button>
+      <button class="shop-tag" type="button" data-q="space">Space / 星空</button>
+      <button class="shop-tag" type="button" data-q="Hollow Knight">Hollow Knight</button>
+    </div>
+    <div class="block-hint" id="shop-status" style="margin-bottom:8px;"></div>
+    <div class="shop-grid" id="shop-grid"></div>
   </div>
 </div>
 
@@ -2151,6 +2274,7 @@ const state = {
   focusX: 0.5,
   focusY: 0.5,
   aiModelReady: false,
+  srModelReady: false,
   jobId: null,
   dlResolver: null,
   toastTimer: null,
@@ -2891,7 +3015,9 @@ async function doSteamLogout() {
   }
 }
 
-function askDownloadConfirm() {
+function askDownloadConfirm(kind = 'cutout') {
+  const desc = document.getElementById('dl-modal-desc');
+  if (desc) desc.textContent = kind === 'sr' ? t('dl_sr_desc') : t('dl_desc');
   return new Promise(resolve => {
     state.dlResolver = resolve;
     openModal('dl-scrim');
@@ -2921,7 +3047,16 @@ function updatePrimaryCta() {
     span.textContent = t('cta_pick');
     return;
   }
-  if (state.mode === "vinyl") { span.textContent = t("vinylExport"); return; }
+  if (state.mode === "vinyl") {
+    if (state.lang === 'zh') {
+      const tail = state.deploy === 'auto-equip' ? '并装进收藏的指南' : (state.deploy === 'upload' ? '并上传 Steam' : '');
+      span.textContent = tail ? `生成黑胶${tail}` : t('vinylExport');
+    } else {
+      const act = state.deploy === 'auto-equip' ? t('dep_equip') : (state.deploy === 'upload' ? t('dep_upload') : t('dep_local'));
+      span.textContent = `${t('mode_vinyl')} · ${act}`;
+    }
+    return;
+  }
   const m = modeTitle(state.mode);
   if (state.lang === 'zh') {
     const kind = state.anim === 'static' ? '静态' : '动态';
@@ -3454,6 +3589,13 @@ function collectPayload(allowModelDl=false) {
     fg_y: document.getElementById('opt-fg-y').value,
     bg_dx: document.getElementById('opt-bg-dx').value,
     bg_dy: document.getElementById('opt-bg-dy').value,
+    upscale: (document.getElementById('opt-upscale') || {}).value || 'none',
+    smooth_interp: Boolean((document.getElementById('opt-smooth-interp') || {}).checked),
+    dither: (document.getElementById('opt-dither') || {}).value || 'auto',
+    brightness: Number((document.getElementById('opt-brightness') || {}).value || 0),
+    contrast: Number((document.getElementById('opt-contrast') || {}).value || 0),
+    saturation: Number((document.getElementById('opt-saturation') || {}).value || 0),
+    temperature: Number((document.getElementById('opt-temperature') || {}).value || 0),
     deploy: state.deploy,
     equip_slot: document.getElementById('opt-equip-slot').value || null,
   };
@@ -3465,8 +3607,14 @@ async function startBuild() {
 
   let allowModelDl = false;
   if (state.mode !== 'vinyl' && state.cutout === 'ai' && !state.aiModelReady) {
-    allowModelDl = await askDownloadConfirm();
+    allowModelDl = await askDownloadConfirm('cutout');
     if (!allowModelDl) { showToast('已取消下载，可改选暗底去黑或不抠图'); return; }
+  }
+  const wantAiSr = state.mode !== 'vinyl' && ((document.getElementById('opt-upscale') || {}).value === 'ai');
+  if (wantAiSr && !state.srModelReady) {
+    const okSr = await askDownloadConfirm('sr');
+    if (!okSr) { showToast(t('sr_cancel_toast')); return; }
+    allowModelDl = true;
   }
 
   const btn = document.getElementById('btn-run');
@@ -3540,6 +3688,7 @@ async function pollJob() {
       badge.textContent = '已完成';
       setProgressUI(100, job.stage || '全部完成', 'ok');
       if (job.used_ai) state.aiModelReady = true;
+      if (job.used_sr) state.srModelReady = true;
       renderResult(job);
       closeModal('log-scrim');
       showToast('制作完成');
@@ -3621,7 +3770,7 @@ function renderResult(job) {
     link.href = 'https://steamcommunity.com/my/edit/showcases';
     link.textContent = t('btn_edit_showcase');
   }
-  if (job.manifest?.mode !== 'vinyl' && !job.over_limit) acts.appendChild(link);
+  if (!job.over_limit) acts.appendChild(link);
   if (job.manifest?.mode === 'vinyl') acts.appendChild(mkBtn(t('copyPlayer'), () => copyText(job.manifest.player)));
   if (job.over_limit) byId('result-title').textContent = t('reduce');
   card.classList.add('active');
@@ -3634,6 +3783,7 @@ async function init() {
   const resp = await fetch('/api/init');
   const data = await resp.json();
   state.aiModelReady = Boolean(data.ai_model);
+  state.srModelReady = Boolean(data.sr_model);
   state.steam = data.steam || { logged_in: Boolean(data.edge_profile), verified: false };
   state.steamBusy = Boolean(data.steam_auth && data.steam_auth.busy);
   renderCustomEffects(data.custom_effects || []);

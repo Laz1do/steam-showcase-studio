@@ -827,3 +827,83 @@ def stabilize_video_clip(
         "max_shift_px": round(peak_shift, 2),
         "crop_px": round(max(margin_x, margin_y), 1),
     }
+
+
+def interpolate_clip_fps(
+    clip: MediaClip,
+    target_fps: float = 24.0,
+    max_frames: int = 240,
+) -> Tuple[MediaClip, dict]:
+    """Lightweight motion-compensated 2x frame interpolation for low-FPS GIF/WebP/video clips.
+
+    Doubles frame rate (up to `target_fps`, capped at `max_frames`) using bidirectional
+    phase-correlation shift warping + smooth alpha blending, preserving exact total duration
+    and seamless looping without heavy external ML dependencies.
+    """
+    n = len(clip.frames)
+    src_fps = clip.fps
+    if n < 2 or src_fps >= target_fps - 0.5:
+        return clip, {"applied": False, "src_fps": round(src_fps, 2), "out_fps": round(src_fps, 2)}
+
+    # Choose clean integer subdivision factor (2x for typical 8-15fps clips, 3x only for very choppy <7fps clips)
+    factor = 2
+    if src_fps <= 7.5 and n * 3 <= max_frames:
+        factor = 3
+    if n * factor > max_frames:
+        return clip, {"applied": False, "src_fps": round(src_fps, 2), "out_fps": round(src_fps, 2)}
+
+    w, h = clip.frames[0].size
+    sw, sh = min(w, 128), min(h, 128)
+    win = np.outer(np.hanning(sh), np.hanning(sw)).astype(np.float32)
+    scale_x = float(w) / float(sw)
+    scale_y = float(h) / float(sh)
+    max_shift = max(4.0, min(w, h) * 0.08)
+
+    def _fft(im: Image.Image) -> np.ndarray:
+        g = np.asarray(im.convert("L").resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.float32)
+        return np.fft.rfft2((g - float(g.mean())) * win)
+
+    out_frames: List[Image.Image] = []
+    out_durs: List[float] = []
+    ffts = [_fft(f) for f in clip.frames]
+
+    for i in range(n):
+        f0 = clip.frames[i].convert("RGBA")
+        j = (i + 1) % n
+        f1 = clip.frames[j].convert("RGBA")
+        dur_sub = clip.durations_ms[i] / float(factor)
+
+        out_frames.append(f0)
+        out_durs.append(dur_sub)
+
+        # Estimate gentle translation between f0 -> f1; fall back to pure dissolve on hard cuts
+        sx, sy, peak = _phase_correlation_shift(ffts[i], ffts[j], sh, sw)
+        dx = sx * scale_x
+        dy = sy * scale_y
+        use_warp = (peak >= 0.06 and abs(dx) <= max_shift and abs(dy) <= max_shift and (abs(dx) > 0.4 or abs(dy) > 0.4))
+
+        for k in range(1, factor):
+            t = k / float(factor)
+            if use_warp:
+                w0 = f0.transform((w, h), Image.Transform.AFFINE, (1, 0, -dx * t, 0, 1, -dy * t), resample=Image.Resampling.BILINEAR)
+                w1 = f1.transform((w, h), Image.Transform.AFFINE, (1, 0, dx * (1.0 - t), 0, 1, dy * (1.0 - t)), resample=Image.Resampling.BILINEAR)
+                mid = Image.blend(w0, w1, t)
+            else:
+                mid = Image.blend(f0, f1, t)
+            out_frames.append(mid)
+            out_durs.append(dur_sub)
+
+    new_clip = MediaClip(
+        frames=out_frames,
+        durations_ms=out_durs,
+        source_path=clip.source_path,
+        source_kind=clip.source_kind,
+        original_size=clip.original_size,
+    )
+    return new_clip, {
+        "applied": True,
+        "factor": factor,
+        "src_fps": round(src_fps, 2),
+        "out_fps": round(new_clip.fps, 2),
+        "frames": len(out_frames),
+    }

@@ -2,10 +2,10 @@
 
 <p align="center">
   <a href="./README.md">简体中文</a> · <strong>English</strong><br>
-  <code>v1.0.6</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.7</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
-> **`v1.0.6` Released** (including standalone Windows `.exe`) · [What’s new](#local-updates) · [Changelog](./CHANGELOG.md#106---2026-12-13)
+> **`v1.0.7` Released** (including standalone Windows `.exe`) · [What’s new](#local-updates) · [Changelog](./CHANGELOG.md#107---2026-12-13)
 
 > All-in-one **Steam Profile Showcase Builder & 4-Language Local Web Workbench** (`ZH / EN / JA / RU`) — featuring slim single-file Windows `.exe` releases, `pipx` / Scoop installs, and zero-F12 auto-upload & auto-equip.
 
@@ -60,20 +60,36 @@ Turn any local video, GIF, or static artwork into pixel-accurate Steam profile s
 
 <a id="local-updates"></a>
 
-## What’s New in v1.0.6
+## What’s New in v1.0.7
 
-All of the features below are included in the `v1.0.6` standalone Windows `.exe` and source workbench:
+All of the features below are included in the `v1.0.7` standalone Windows `.exe` and source workbench:
 
-### Full-face vinyl records
+### Full-face vinyl records (4 finishes + one-click Favorite Guide upload & equip)
 
-Choose **Vinyl record** and import a still image, animation or video. A circular center crop fills the entire disc, with a solid center and transparent corners. Keep the subject near the center of the source to avoid clipping it.
+Choose **Vinyl record** and import a still image, animation, or video. Choose from 4 finishes (**Full cover**, **LP grooves**, **Tonearm LP**, or **Audio halo** with an accent ring sampled from your cover) with live workbench preview and transparent outer corners.
 
-1. Select a size (150, 300 or 450 px), seconds per revolution, frame rate and direction. Defaults are 300 px, 6 seconds per revolution and 20 FPS.
-2. Optionally enter the track, artist, running time and lyrics. Use **Copy player text** to copy the formatted text.
-3. Click **Export vinyl GIF**. Open `preview.html` to check the result and use `record.gif` and `player.txt` in a collected guide. Vinyl export is local only.
+1. Pick size (150, 300, or 450 px), seconds per turn, FPS, finish, and spin direction.
+2. Fill in track, artist, running time, and lyrics (or click **Copy player text**).
+3. Choose **Upload & Auto-Equip** to automatically publish the Steam Guide (`file_type=9`), favorite it, and equip it into your **Favorite Guide Showcase**, or export `record.gif` and `player.txt` locally.
 
 ```bash
-python -B scripts/steam_showcase.py vinyl -i cover.png -o out_record --title "Blue" --artist "Studio"
+python -B scripts/steam_showcase.py vinyl -i cover.png -o out_record --vinyl-style tonearm --title "Blue" --artist "Studio" --upload --auto-equip
+```
+
+### Low-res rescue: 2× anime upscale, frame interpolation, color grading & GIF dither
+
+Expand **Upscale, Interpolation & Color Grading** in the workbench:
+
+- **2× Anime Upscale (`--upscale fast|ai`)**: Instant offline edge-guided sharpening (`fast`) or optional 2.38 MB tiled `RealESR-AnimeVideo-v3` ONNX super-resolution (`ai`, with explicit download consent and SHA256 verification).
+- **Smooth Frame Interpolation (`--smooth-interp`)**: Motion-compensated bidirectional interpolation lifting low-FPS clips up to `≤24 FPS` while keeping exact loop duration.
+- **Alpha-Preserving Color Grading & GIF Dither (`--brightness/contrast/saturation/temperature`, `--dither`)**: Live tone sliders (foreground-only in background fusion mode so Steam backgrounds stay 1:1) plus selectable GIF dithering (`none` removes speckle noise on flat cel-shaded anime art).
+
+### Steam Points Shop background fitting room
+
+Click **Points Shop Try-On** in the preview toolbar or background fusion block to search Steam Points Shop animated & static backgrounds by game or keyword with zero login, click **Try On** to preview the full-res 1920px background live behind your artwork/cutout, and jump straight to Steam to purchase when satisfied.
+
+```bash
+python -B scripts/steam_showcase.py points-shop -q "Cyberpunk 2077" --type animated
 ```
 
 ### Trim and preview
@@ -89,7 +105,7 @@ Import a video or animation and drag the **In / out** sliders. Click **Render pr
 | Some panels uploaded before an interruption | Use the original account and files, then select **Resume upload** | `python -B scripts/steam_showcase.py upload out_artwork --resume` |
 | All panels uploaded but equipping failed | Select **Retry equip only** to reuse the uploaded IDs | `python -B scripts/steam_showcase.py equip out_artwork` |
 
-Replace `out_artwork` with the original output directory. Both recovery commands connect to Steam. See [CHANGELOG.md](./CHANGELOG.md#106---2026-12-13) for full details.
+Replace `out_artwork` with the original output directory. Both recovery commands connect to Steam. See [CHANGELOG.md](./CHANGELOG.md#107---2026-12-13) for full details.
 
 ## Quick Start
 

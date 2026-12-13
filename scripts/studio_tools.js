@@ -14,7 +14,47 @@ const labels = {
   artist:['歌手','Artist','歌手','Исполнитель'],
   lyrics:['歌词或介绍','Lyrics or description','歌詞・説明','Описание'],
   copyPlayer:['复制播放器文案','Copy player text','テキストをコピー','Скопировать текст'],
-  vinylHint:['本地导出 record.gif 和 player.txt，适用于收藏的指南。转速按每圈秒数设置。','Local record.gif and player.txt for a collected guide. Seconds per turn.','1 回転の秒数を指定。record.gif と player.txt を保存。','Секунд на оборот. Локальный экспорт record.gif и player.txt.'],
+  vinylHint:['支持一键自动上传指南、收藏并装配至「收藏的指南」，也支持本地导出 record.gif 与 player.txt。','Supports one-click Favorite Guide upload & auto-equip, or local record.gif + player.txt export.','ワンクリックでお気に入りガイドへ自動アップロード＆配置、またはローカル保存に対応。','Автозагрузка в «Избранное руководство» или локальный экспорт record.gif и player.txt.'],
+  vstyle_clean:['纯净全图','Full cover','フルカバー','Чистый'],
+  vstyle_grooves:['黑胶纹路','LP grooves','レコード溝','Бороздки'],
+  vstyle_tonearm:['唱针黑胶','Tonearm LP','トーンアーム','Тонарм'],
+  vstyle_pulse:['声波光环','Audio halo','音波リング','Неон-волна'],
+  qual_title:['画质增强、补帧与调色微调','Upscale, Interpolation & Color Grading','画質強化・補間・色調補正','Апскейл, интерполяция и цветокоррекция'],
+  lbl_upscale:['2× 动漫超分','2× Anime Upscale','2× アニメ超解像','2× Аниме-апскейл'],
+  up_none:['关闭','Off','オフ','Выкл'],
+  up_fast:['2× 快速锐化（离线）','2× Fast Sharpen (Offline)','2× 高速シャープ（オフライン）','2× Быстрое (офлайн)'],
+  up_ai:['2× AI 动漫超分（2.4MB）','2× AI Super-Res (2.4MB)','2× AI 超解像（2.4MB）','2× ИИ-апскейл (2.4 МБ)'],
+  lbl_dither:['GIF 抖动','GIF Dither','GIF ディザ','Дизеринг GIF'],
+  dith_auto:['智能默认','Auto','自動','Авто'],
+  dith_none:['无抖动（二次元平涂更净）','None (Clean Cel-Shading)','なし（アニメ塗り向け）','Нет (чистое аниме)'],
+  dith_bayer:['Bayer 锐利网格','Bayer Crisp Grid','Bayer シャープ','Bayer сетка'],
+  dith_sierra:['Sierra 经典均衡','Sierra Balanced','Sierra 標準','Sierra баланс'],
+  dith_floyd:['Floyd 平滑渐变','Floyd Smooth Gradients','Floyd 滑らか','Floyd плавный'],
+  sw_smooth_interp:['低帧流畅补帧（≤24 FPS）','Smooth Frame Interpolation (≤24 FPS)','滑らかフレーム補間（≤24 FPS）','Плавная интерполяция (≤24 FPS)'],
+  lbl_brightness:['亮度','Brightness','明るさ','Яркость'],
+  lbl_contrast:['对比度','Contrast','コントラスト','Контраст'],
+  lbl_saturation:['饱和度','Saturation','彩度','Насыщенность'],
+  lbl_temperature:['色温','Temperature','色温度','Температура'],
+  btn_reset_grade:['重置调色','Reset Color','色調リセット','Сбросить цвет'],
+  dl_sr_desc:['本地尚未检测到 realesr-animevideov3.onnx（仅约 2.4 MB）。下载后会缓存到本地目录，后续离线秒用。支持国内 hf-mirror → HuggingFace 自动兜底并校验 SHA256。','realesr-animevideov3.onnx (~2.4 MB) is not downloaded yet. It will be cached locally for offline 2× anime upscaling with SHA256 verification.','realesr-animevideov3.onnx（約 2.4 MB）が未ダウンロードです。取得後はローカル保存されオフラインで利用できます（SHA256 検証済）。','Модель realesr-animevideov3.onnx (~2.4 МБ) не загружена. После загрузки она кэшируется локально с проверкой SHA256.'],
+  sr_cancel_toast:['已取消下载，可改用离线「2× 快速锐化」','Download cancelled. You can use offline 2× Fast Sharpen.','キャンセルしました。オフライン 2× 高速シャープも利用できます。','Отменено. Можно выбрать офлайн 2× быстрое.'],
+  btn_points_shop:['点数商店试衣间','Points Shop Try-On','ポイントショップ試着室','Примерка фонов Steam'],
+  shop_title:['Steam 点数商店背景试衣间','Steam Points Shop Background Try-On','Steam ポイントショップ背景試着室','Примерка фонов Магазина очков Steam'],
+  shop_hint:['按游戏名或关键词搜索点数商店动态/静态背景，点「试穿」直接套进工作台预览上身效果','Search Steam Points Shop animated & static backgrounds by game or keyword, and click Try On to preview live.','ゲーム名やキーワードで背景を検索し、「試着」でプレビューに即反映できます。','Ищите анимированные и статичные фоны по игре или слову и примеряйте в один клик.'],
+  ph_shop_query:['输入游戏名或关键词（如 赛博朋克 / 樱花 / NieR）','Search game or keyword (e.g. Cyberpunk / Sakura / NieR)','ゲーム名・キーワード（例: Cyberpunk / Sakura / NieR）','Игра или слово (напр. Cyberpunk / Sakura / NieR)'],
+  shop_all:['全部','All','すべて','Все'],
+  shop_anim:['仅动态','Animated','動画のみ','Аним.'],
+  shop_static:['仅静态','Static','静止のみ','Статич.'],
+  badge_anim:['动态','Animated','動画','Аним.'],
+  badge_static:['静态','Static','静止','Статич.'],
+  btn_search:['搜索','Search','検索','Поиск'],
+  tag_featured:['热门精选','Featured','人気おすすめ','Популярное'],
+  shop_tryon:['试穿','Try On','試着','Примерить'],
+  shop_buy:['去商店 ↗','Shop ↗','ストア ↗','Магазин ↗'],
+  shop_loading:['正在从 Steam 点数商店加载背景…','Loading backgrounds from Steam Points Shop…','Steam ポイントショップから読み込み中…','Загрузка фонов из Магазина очков Steam…'],
+  shop_empty:['未找到匹配的背景，换个游戏名或英文关键词试试','No matching backgrounds found. Try another game or keyword.','一致する背景が見つかりません。別キーワードをお試しください。','Ничего не найдено. Попробуйте другой запрос.'],
+  shop_pts:['点数','pts','pt','очк.'],
+  shop_trying:['正在试穿','Trying on','試着中','Примерка'],
   trim:['入点 / 出点','In / out','開始・終了','Начало / конец'],
   draftPreview:['预览成品','Render preview','プレビュー','Просмотр'],
   autoPreview:['自动更新','Auto update','自動更新','Авто'],
@@ -58,12 +98,49 @@ async function copyText(text) {
 }
 
 function vinylPayload() {
-  const result = {mode:'vinyl',input_path:state.filePath,deploy:'local',
-    reverse:byId('v-reverse').checked};
+  const result = {
+    mode:'vinyl',
+    input_path:state.filePath,
+    deploy:state.deploy || 'local',
+    equip_slot:(byId('opt-equip-slot') || {}).value || null,
+    reverse:byId('v-reverse').checked,
+    vinyl_style:(byId('v-finish') || {}).value || 'clean',
+    dither:(byId('opt-dither') || {}).value || 'auto',
+    brightness:Number((byId('opt-brightness') || {}).value || 0),
+    contrast:Number((byId('opt-contrast') || {}).value || 0),
+    saturation:Number((byId('opt-saturation') || {}).value || 0),
+    temperature:Number((byId('opt-temperature') || {}).value || 0),
+  };
   for(const key of ['size','fps','duration','title','artist','length','lyrics']) {
     result[key] = byId('v-'+key).value.trim();
   }
   return result;
+}
+function liveGradeFilter() {
+  const b = Number((byId('opt-brightness') || {}).value || 0);
+  const c = Number((byId('opt-contrast') || {}).value || 0);
+  const s = Number((byId('opt-saturation') || {}).value || 0);
+  const tp = Number((byId('opt-temperature') || {}).value || 0);
+  if (!b && !c && !s && !tp) return '';
+  const parts = [];
+  if (b) parts.push(`brightness(${(1 + b / 100).toFixed(2)})`);
+  if (c) parts.push(`contrast(${(1 + c / 75).toFixed(2)})`);
+  if (s) parts.push(`saturate(${Math.max(0, 1 + s / 50).toFixed(2)})`);
+  if (tp > 0) parts.push(`sepia(${(tp / 140).toFixed(2)})`);
+  if (tp < 0) parts.push(`hue-rotate(${(tp * 0.45).toFixed(1)}deg)`);
+  return parts.join(' ');
+}
+function updateGradeUI() {
+  for (const k of ['brightness', 'contrast', 'saturation', 'temperature']) {
+    const inp = byId('opt-' + k);
+    const out = byId('val-' + k);
+    if (inp && out) out.textContent = Number(inp.value) > 0 ? `+${inp.value}` : String(inp.value);
+  }
+  const flt = liveGradeFilter();
+  const slotMedia = document.querySelector('#slice-media-slot img, #slice-media-slot video');
+  if (slotMedia) slotMedia.style.filter = flt;
+  const discArt = byId('disc')?.firstElementChild;
+  if (discArt) discArt.style.filter = flt;
 }
 function updateRecord() {
   if(state.mode !== 'vinyl') {
@@ -72,6 +149,7 @@ function updateRecord() {
   }
   const v = vinylPayload();
   const disc = byId('disc');
+  disc.dataset.style = v.vinyl_style || 'clean';
   const original = byId('cover-front').firstElementChild;
   if(original && state.mediaUrl && disc.dataset.src !== state.mediaUrl) {
     disc.dataset.src = state.mediaUrl;
@@ -84,6 +162,7 @@ function updateRecord() {
     if(art.tagName==='VIDEO') art.play().catch(()=>{});
     art.style.animationDuration = (v.duration || 6)+'s';
     art.style.animationDirection = v.reverse ? 'reverse' : 'normal';
+    art.style.filter = liveGradeFilter();
   }
   byId('player').textContent = [v.title,v.artist,v.lyrics,'━━●━━━━━━━━━━━━━━━━━━',
     '⏮   Ⅱ   ⏭      00:00 / '+(v.length || '03:30')+'     ♫'].filter(Boolean).join('\n');
@@ -253,7 +332,11 @@ async function batchLocal(files) {
   const options={...collectPayload(),deploy:'local'};
   const useMask=state.cutout==='ai' && byId('opt-ai-static').checked && state.anim!=='static';
   if(state.mode!=='vinyl' && state.cutout==='ai' && !state.aiModelReady) {
-    if(!await askDownloadConfirm()) return;
+    if(!await askDownloadConfirm('cutout')) return;
+    options.download_ai_model=true;
+  }
+  if(state.mode!=='vinyl' && options.upscale==='ai' && !state.srModelReady) {
+    if(!await askDownloadConfirm('sr')) return;
     options.download_ai_model=true;
   }
   byId('tasks').hidden=false;
@@ -273,6 +356,109 @@ async function batchLocal(files) {
   if(failed.length) showToast(failed.join(' / '));
 }
 
+let shopType = 'all', shopLoadedOnce = false;
+async function openPointsShopModal() {
+  openModal('shop-scrim');
+  if (!shopLoadedOnce) {
+    shopLoadedOnce = true;
+    await searchPointsShop();
+  }
+}
+async function searchPointsShop() {
+  const q = (byId('shop-query')?.value || '').trim();
+  const status = byId('shop-status');
+  const grid = byId('shop-grid');
+  if (status) status.textContent = t('shop_loading');
+  if (grid) grid.textContent = '';
+  try {
+    const url = `/api/steam/points-shop/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(shopType)}&lang=${encodeURIComponent(state.lang || 'zh')}&limit=24`;
+    const data = await studioRequest(url);
+    const items = data.items || [];
+    if (!items.length) {
+      if (status) status.textContent = t('shop_empty');
+      return;
+    }
+    if (status) status.textContent = `${items.length} / ${data.total || items.length}`;
+    for (const item of items) {
+      const card = document.createElement('div');
+      card.className = 'shop-card';
+      const thumb = document.createElement('div');
+      thumb.className = 'shop-thumb';
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.src = (item.thumb_url || '').startsWith('https://')
+        ? `/api/steam/points-shop/thumb?url=${encodeURIComponent(item.thumb_url)}`
+        : item.thumb_url;
+      img.alt = item.title;
+      const badge = document.createElement('span');
+      badge.className = 'shop-badge' + (item.animated ? ' anim' : '');
+      badge.textContent = item.animated ? t('badge_anim') : t('badge_static');
+      thumb.append(img, badge);
+
+      const body = document.createElement('div');
+      body.className = 'shop-body';
+      const ttl = document.createElement('div');
+      ttl.className = 'shop-title';
+      ttl.textContent = item.title;
+      ttl.title = item.title;
+      const meta = document.createElement('div');
+      meta.className = 'shop-meta';
+      const gm = document.createElement('span');
+      gm.textContent = item.game_name || '';
+      const pts = document.createElement('span');
+      pts.textContent = item.point_cost ? `${item.point_cost} ${t('shop_pts')}` : '';
+      meta.append(gm, pts);
+
+      const acts = document.createElement('div');
+      acts.className = 'shop-actions';
+      const tryBtn = document.createElement('button');
+      tryBtn.type = 'button';
+      tryBtn.className = 'btn btn-primary btn-compact';
+      tryBtn.textContent = t('shop_tryon');
+      tryBtn.onclick = () => applyPointsShopTryOn(item);
+      const buyLink = document.createElement('a');
+      buyLink.className = 'btn btn-ghost btn-compact';
+      buyLink.href = item.shop_url;
+      buyLink.target = '_blank';
+      buyLink.rel = 'noopener noreferrer';
+      buyLink.textContent = t('shop_buy');
+      acts.append(tryBtn, buyLink);
+
+      body.append(ttl, meta, acts);
+      card.append(thumb, body);
+      grid.append(card);
+    }
+  } catch (e) {
+    if (status) status.textContent = e.message;
+  }
+}
+async function applyPointsShopTryOn(item) {
+  closeModal('shop-scrim');
+  if (state.cutout === 'none') {
+    const aiBtn = document.querySelector('#cutout-seg .seg-btn[data-val="ai"]');
+    if (aiBtn) aiBtn.click();
+  }
+  const customBtn = document.querySelector('#bg-seg .seg-btn[data-val="custom"]');
+  if (customBtn) customBtn.click();
+  const inp = byId('opt-bg-custom');
+  if (inp) inp.value = item.bg_url;
+  const bar = byId('tryon-active-bar');
+  if (bar) {
+    bar.hidden = false;
+    bar.textContent = '';
+    const txt = document.createElement('span');
+    txt.textContent = `${t('shop_trying')}: ${item.title}${item.point_cost ? ' (' + item.point_cost + ' ' + t('shop_pts') + ')' : ''}`;
+    const lnk = document.createElement('a');
+    lnk.href = item.shop_url;
+    lnk.target = '_blank';
+    lnk.rel = 'noopener noreferrer';
+    lnk.textContent = t('shop_buy');
+    bar.append(txt, lnk);
+  }
+  changed();
+  await loadSteamBgBackdrop();
+}
+
 async function initTools() {
   action('tasks-toggle',()=>{byId('tasks').hidden=!byId('tasks').hidden;return refreshJobs();});
   action('batch-btn',()=>byId('batch-files').click());
@@ -283,6 +469,30 @@ async function initTools() {
   };
   action('copy-player',()=>copyText(byId('player').textContent));
   action('preview-btn',preview);
+  action('btn-shop-search',searchPointsShop);
+  action('btn-reset-grade',()=>{
+    for (const k of ['brightness','contrast','saturation','temperature']) {
+      const inp = byId('opt-'+k);
+      if (inp) inp.value = '0';
+    }
+    updateGradeUI();
+    changed();
+  });
+  byId('shop-query')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); searchPointsShop(); } });
+  document.querySelectorAll('#shop-type-seg .seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#shop-type-seg .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+      shopType = btn.dataset.val || 'all';
+      searchPointsShop();
+    });
+  });
+  document.querySelectorAll('#shop-tags .shop-tag').forEach(tag => {
+    tag.addEventListener('click', () => {
+      document.querySelectorAll('#shop-tags .shop-tag').forEach(b => b.classList.toggle('active', b === tag));
+      if (byId('shop-query')) byId('shop-query').value = tag.dataset.q || '';
+      searchPointsShop();
+    });
+  });
   byId('profile-preview').onchange=profileView;
   byId('auto-preview').onchange=()=>{ if(!byId('auto-preview').checked) renderAgain=false; changed(); };
   for(const id of ['trim-in','trim-out']) {
@@ -301,11 +511,18 @@ async function initTools() {
     if(!e.target.matches(settingsSelector)) return;
     if(e.target.id.startsWith('v-')) updateRecord();
     if(['opt-start','opt-duration'].includes(e.target.id)) updateTrim();
+    if(['opt-brightness','opt-contrast','opt-saturation','opt-temperature'].includes(e.target.id)) updateGradeUI();
+    changed();
+  });
+  document.addEventListener('change',e=>{
+    if(!e.target.matches(settingsSelector)) return;
+    if(e.target.id.startsWith('v-')) updateRecord();
     changed();
   });
   document.addEventListener('click',e=>{
     if(e.target.closest('.nav-item,.seg-btn,.fx-btn,#btn-reset-focus')) changed();
   });
   byId('slice-viewport').addEventListener('pointerup',changed);
+  updateGradeUI();
   await refreshJobs();
 }

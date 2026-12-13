@@ -221,6 +221,7 @@ SHOWCASE_TYPE_IDS: Dict[str, str] = {
     "screenshot": "7",
     "workshop": "12",
     "artwork": "13",
+    "vinyl": "15",
     "guide": "16",
     "featured": "22",
 }
@@ -329,6 +330,7 @@ def _upload_single_file(
     mode: str,
     blank_title: bool = True,
     custom_title: Optional[str] = None,
+    description: Optional[str] = None,
     upload_timeout_sec: int = 90,
     headless: bool = False,
 ) -> Dict[str, str]:
@@ -340,9 +342,9 @@ def _upload_single_file(
     file_input.set_input_files(str(gif_path))
     time.sleep(1.5)
 
-    # 2. Inject exact mode parameters, blank title, and creator agreement in page context
+    # 2. Inject exact mode parameters, blank title, description (for vinyl Favorite Guide), and creator agreement
     inject_result = page.evaluate(
-        """({ mode, blankTitle, customTitle }) => {
+        """({ mode, blankTitle, customTitle, description }) => {
             const titleEl = document.getElementById('title') || document.querySelector('[name="title"]');
             if (titleEl) {
                 if (customTitle && customTitle.trim()) {
@@ -354,11 +356,15 @@ def _upload_single_file(
                     titleEl.value = '\\u{E0021}';
                 }
             }
+            if (description && description.trim()) {
+                const descEl = document.getElementById('description') || document.querySelector('textarea[name="description"]');
+                if (descEl) descEl.value = description.trim();
+            }
 
             const $J = window.$J || window.jQuery;
-            if (mode === 'workshop' || mode === 'guide') {
-                const appId = mode === 'guide' ? 767 : 480;
-                const fileType = mode === 'guide' ? 9 : 0;
+            if (mode === 'workshop' || mode === 'guide' || mode === 'vinyl') {
+                const appId = (mode === 'guide' || mode === 'vinyl') ? 767 : 480;
+                const fileType = (mode === 'guide' || mode === 'vinyl') ? 9 : 0;
                 if ($J) {
                     $J('[name=consumer_app_id]').val(appId);
                     $J('[name=file_type]').val(fileType);
@@ -400,9 +406,10 @@ def _upload_single_file(
                 file_type: document.getElementsByName('file_type')[0]?.value || '',
                 agreed: Boolean(agree && agree.checked),
                 title_len: titleEl ? titleEl.value.length : 0,
+                desc_len: description ? description.trim().length : 0,
             };
         }""",
-        {"mode": mode, "blankTitle": blank_title, "customTitle": custom_title},
+        {"mode": mode, "blankTitle": blank_title, "customTitle": custom_title, "description": description or ""},
     )
     print(f"  [参数注入校验] {inject_result}", flush=True)
 
@@ -437,6 +444,24 @@ def _upload_single_file(
         if m:
             item_id = m.group(1)
             print(f"  [上传成功 ✓] {gif_path.name} -> {cur_url}", flush=True)
+            if mode == "vinyl":
+                # Auto-favorite the newly created guide so Steam's Favorite Guide Showcase (type=15) lists it immediately
+                try:
+                    page.wait_for_timeout(1200)
+                    fav_res = page.evaluate(
+                        """() => {
+                            const btn = document.getElementById('FavoriteItemBtn');
+                            if (!btn) return 'no_btn';
+                            if (btn.classList.contains('toggled')) return 'already_favorited';
+                            btn.click();
+                            return 'clicked';
+                        }"""
+                    )
+                    if fav_res == "clicked":
+                        page.wait_for_timeout(1200)
+                    print(f"  [自动收藏黑胶指南] status={fav_res}", flush=True)
+                except Exception as exc:
+                    print(f"  [自动收藏提示] 收藏按钮点击跳过: {exc}", flush=True)
             return {"file": gif_path.name, "id": item_id, "url": cur_url}
 
         err_loc = page.locator(STEAM_SELECTORS["upload_error"])
@@ -491,7 +516,7 @@ def _equip_on_page(
                     value: sel.value,
                     purchaseid: pidEl ? pidEl.value : '0',
                     label: sel.options[sel.selectedIndex]?.text?.trim() || '',
-                    hasTargetOption: Array.from(sel.options).some(o => ['7', '12', '13', '16', '22'].includes(o.value)),
+                    hasTargetOption: Array.from(sel.options).some(o => ['7', '12', '13', '15', '16', '22'].includes(o.value)),
                 };
             });
         }""",
@@ -581,7 +606,7 @@ def _equip_on_page(
         slot_values[1] = str(item_ids[1]) if len(item_ids) > 1 else ""
         slot_values[2] = ""
         slot_values[3] = ""
-    elif mode == "featured":
+    elif mode in ("featured", "vinyl"):
         slot_values[0] = str(item_ids[0])
     elif mode == "workshop":
         for k in range(5):
@@ -882,7 +907,7 @@ def _save_upload_record(path, record):
     tmp.replace(path)
 
 
-def _upload_signature(files, mode, blank_title, custom_title, out_dir: Optional[Path] = None):
+def _upload_signature(files, mode, blank_title, custom_title, out_dir: Optional[Path] = None, description: Optional[str] = None):
     entries = []
     for file in files:
         label = file.name
@@ -892,7 +917,10 @@ def _upload_signature(files, mode, blank_title, custom_title, out_dir: Optional[
             except ValueError:
                 label = file.name
         entries.append([label, hashlib.sha256(file.read_bytes()).hexdigest()])
-    return {"mode": mode, "blank_title": blank_title, "title": custom_title, "files": entries}
+    sig = {"mode": mode, "blank_title": blank_title, "title": custom_title, "files": entries}
+    if description:
+        sig["description_sha256"] = hashlib.sha256(description.encode("utf-8")).hexdigest()
+    return sig
 
 
 def upload_showcase_dir(
@@ -914,6 +942,7 @@ def upload_showcase_dir(
     manifest_path = out_dir / "manifest.json"
     files: List[Path] = []
 
+    description: Optional[str] = None
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if int(manifest.get("waterfall_rows") or 1) > 1 and auto_equip:
@@ -921,9 +950,21 @@ def upload_showcase_dir(
                 "多展柜瀑布流目录包含多个独立展柜排（row_1/、row_2/…），请对每个 row_N 子目录分别执行 "
                 "`upload row_N --auto-equip --equip-slot N` 装配到各自槽位。"
             )
-        if manifest.get("mode") == "vinyl" or manifest.get("draft"):
-            raise ValueError("唱片和预览文件不使用多格展柜上传。")
+        if manifest.get("draft"):
+            raise ValueError("预览文件仅供本地查看，不能上传到 Steam。")
         mode = mode or manifest.get("mode", "artwork")
+        if mode == "vinyl":
+            player_file = out_dir / "player.txt"
+            if player_file.is_file():
+                description = player_file.read_text(encoding="utf-8").strip()
+            elif manifest.get("player"):
+                description = str(manifest["player"]).strip()
+            if not custom_title:
+                gt = str(manifest.get("guide_title") or "").strip()
+                if not gt and description:
+                    gt = description.splitlines()[0].strip()
+                custom_title = gt or "♫"
+                blank_title = False
         for entry in manifest.get("files", []):
             p = out_dir / entry["name"]
             rp = p.resolve()
@@ -950,7 +991,7 @@ def upload_showcase_dir(
     sync_playwright = _ensure_playwright()
     prof = resolve_profile_dir(profile_dir)
 
-    signature = _upload_signature(files, mode, blank_title, custom_title, out_dir=out_dir)
+    signature = _upload_signature(files, mode, blank_title, custom_title, out_dir=out_dir, description=description)
     pending = out_dir / "upload_pending.json"
     record_path = out_dir / "uploaded_items.json"
     uploaded: List[Dict[str, str]] = []
@@ -991,6 +1032,7 @@ def upload_showcase_dir(
                         mode=mode,
                         blank_title=blank_title,
                         custom_title=custom_title,
+                        description=description,
                         headless=use_headless,
                     )
                 except Exception:

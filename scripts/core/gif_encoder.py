@@ -436,6 +436,7 @@ def encode_steam_gif(
     locked_fps: Optional[float] = None,
     source_delays: Optional[List[int]] = None,
     strict_lock: bool = False,
+    dither_mode: str = "auto",
 ) -> EncodeResult:
     """Encode frames to a Steam-ready animated GIF strictly fitted under `target_mb` (default 4.90 MB <= 5 MB).
 
@@ -549,8 +550,18 @@ def encode_steam_gif(
             enc_frames = _pad_frames_bottom_transparent(sub_frames, workshop_height_pad) if workshop_height_pad > 0 else sub_frames
 
             # stats_mode=full preserves vivid static colors (eyes, ribbons, highlights) instead of starving them.
-            # Try bayer:3 (smooth gradients) then none (smaller & cleaner on anime cel shading).
-            dither_order = [("bayer:3", "full"), ("none", "full")]
+            # Respect explicit user dither preference (`none` for clean flat anime cel shading, `bayer`, `sierra`, `floyd`).
+            dm = (dither_mode or "auto").strip().lower()
+            if dm == "none":
+                dither_order = [("none", "full")]
+            elif dm == "bayer":
+                dither_order = [("bayer:2", "full"), ("bayer:3", "full")]
+            elif dm == "sierra":
+                dither_order = [("sierra2_4a", "full"), ("none", "full")]
+            elif dm == "floyd":
+                dither_order = [("floyd_steinberg", "full"), ("sierra2_4a", "full")]
+            else:
+                dither_order = [("bayer:3", "full"), ("none", "full")]
             for dither, stats_mode in dither_order:
                 d_label = f"{dither}+s{stab_thresh}" if stab_thresh > 0 else dither
                 if custom_delays_cs is not None:

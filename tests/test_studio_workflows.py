@@ -37,6 +37,8 @@ class Workflows(unittest.TestCase):
                 build_windows_exe.main()
         args = run.call_args.args[0]
         self.assertEqual(args[args.index("core.vinyl")-1], "--hidden-import")
+        self.assertEqual(args[args.index("core.upscaler")-1], "--hidden-import")
+        self.assertEqual(args[args.index("core.points_shop")-1], "--hidden-import")
         data = [args[i+1] for i, arg in enumerate(args) if arg == "--add-data"]
         self.assertTrue(any("studio_tools.js" in arg for arg in data))
         self.assertTrue(any("studio_ui.html" in arg for arg in data))
@@ -148,17 +150,33 @@ class Workflows(unittest.TestCase):
                         self.assertGreater(red, 190)
         self.assertIn("测试", (target / "player.txt").read_text(encoding="utf8"))
         self.assertNotIn("<script>", (target / "preview.html").read_text(encoding="utf8"))
+        # Draft previews remain strictly blocked from upload, while vinyl now supports Favorite Guide upload
+        draft_dir = self.folder / "draft_only"
+        draft_dir.mkdir()
+        (draft_dir / "draft.webp").write_bytes(b"RIFF")
+        (draft_dir / "manifest.json").write_text(json.dumps({"mode": "artwork", "draft": True, "files": [{"name": "draft.webp"}]}))
         with self.assertRaises(ValueError):
-            uploader.upload_showcase_dir(target)
+            uploader.upload_showcase_dir(draft_dir)
 
-    def test_vinyl_ui_forces_local_output(self):
+    def test_vinyl_ui_forwards_style_and_deploy_options(self):
         studio.register_allowed_file(self.cover)
-        args, _ = studio.build_cli_argv_from_payload({"input_path": str(self.cover), "mode": "vinyl",
-                                                     "deploy": "auto-equip", "title": "--upload", "style": "full"})
+        args, _ = studio.build_cli_argv_from_payload({
+            "input_path": str(self.cover),
+            "mode": "vinyl",
+            "deploy": "auto-equip",
+            "equip_slot": 2,
+            "vinyl_style": "tonearm",
+            "title": "--upload",
+            "style": "full",
+        })
         self.assertEqual(args[0], "vinyl")
         self.assertFalse(any(a.startswith("--style") for a in args))
-        self.assertNotIn("--upload", args)
-        self.assertEqual(cli.build_parser().parse_args(args).title, "--upload")
+        self.assertIn("--upload", args)
+        self.assertIn("--auto-equip", args)
+        parsed = cli.build_parser().parse_args(args)
+        self.assertEqual(parsed.title, "--upload")
+        self.assertEqual(parsed.vinyl_style, "tonearm")
+        self.assertEqual(parsed.equip_slot, 2)
         with self.assertRaises(ValueError):
             studio.build_cli_argv_from_payload({"input_path": str(self.cover), "mode": "../bad"})
 

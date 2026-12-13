@@ -2,10 +2,10 @@
 
 <p align="center">
   <strong>简体中文</strong> · <a href="./README_EN.md">English</a><br>
-  <code>v1.0.6</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.7</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
-> **`v1.0.6` 现已发布**（含 Windows 单文件 `.exe`）· [查看本次新功能](#local-updates) · [完整更新记录](./CHANGELOG.md#106---2026-12-13)
+> **`v1.0.7` 现已发布**（含 Windows 单文件 `.exe`）· [查看本次新功能](#local-updates) · [完整更新记录](./CHANGELOG.md#107---2026-12-13)
 
 > 一站式 **Steam 个人资料动态 / 静态展柜定制工具**（支持 4 国语言极简本地网页工作台、Windows 免安装单文件 `.exe`、`pipx` / Scoop 一键安装，以及零 F12 自动上传装柜）。
 
@@ -60,20 +60,36 @@
 
 <a id="local-updates"></a>
 
-## v1.0.6 新增亮点
+## v1.0.7 新增亮点
 
-以下功能已完整内置于 `v1.0.6` 单文件 `.exe` 与源码工作台：
+以下功能已完整内置于 `v1.0.7` 单文件 `.exe` 与源码工作台：
 
-### 全图黑胶唱片
+### 全图黑胶唱片（4 种质感 + 一键自动上传装柜）
 
-选择「黑胶唱片」，导入图片、动图或视频。素材会从中心裁成圆形，铺满整个盘面。圆心不留孔，盘外透明。把人物或图案放在素材中央，可以避免主体被圆形边缘裁掉。
+选择「黑胶唱片」，导入图片、动图或视频。素材会从中心裁成圆形铺满整个盘面，盘外保持透明，支持 4 种质感样式（`纯净全图` / `黑胶纹路` / `唱针黑胶` / `声波光环`）并在工作台实时预览。
 
-1. 选择尺寸（150、300 或 450 px）、每圈秒数、帧率和旋转方向。默认 300 px、6 秒一圈、20 FPS。
+1. 选择尺寸（150、300 或 450 px）、每圈秒数、帧率、质感样式与旋转方向。
 2. 按需填写歌曲名、歌手、时长和歌词，可点「复制播放器文案」。
-3. 点「生成黑胶 GIF」。打开 `preview.html` 检查效果，使用 `record.gif` 和 `player.txt` 制作「收藏的指南」。此模式只在本地导出。
+3. 选择交付方式：可直接 **上传并自动装柜**（自动创建 Steam 指南、填入播放器文案、自动收藏并装配到「收藏的指南」展柜），或 **仅本地生成** 导出 `record.gif` 与 `player.txt`。
 
 ```bash
-python -B scripts/steam_showcase.py vinyl -i cover.png -o out_record --title "Blue" --artist "Studio"
+python -B scripts/steam_showcase.py vinyl -i cover.png -o out_record --vinyl-style tonearm --title "Blue" --artist "Studio" --upload --auto-equip
+```
+
+### 低清素材救星：2× 动漫超分、轻量补帧、调色与 GIF 抖动
+
+展开工作台「画质增强、补帧与调色微调」即可开启：
+
+- **2× 动漫超分（`--upscale fast|ai`）**：提供零下载离线极速锐化（`fast`）与仅 2.38 MB 的 `RealESR-AnimeVideo-v3` ONNX 分块 AI 超分（`ai`，需确认后下载并校验 SHA256）。
+- **低帧流畅补帧（`--smooth-interp`）**：对低帧率 GIF / WebP / 视频执行运动补偿双向补帧，平滑提升至 `≤24 FPS` 且不改总时长。
+- **Alpha 无损调色与 GIF 抖动（`--brightness/contrast/saturation/temperature` / `--dither`）**：实时滑块微调画面色调（抠图模式下仅调前景，不改变 Steam 背景原色）；二次元平涂素材可选 `--dither none` 消除麻点并缩小体积。
+
+### Steam 点数商店背景「试衣间」
+
+在工作台预览栏或背景融合区点击 **「点数商店试衣间」**，无需登录即可按游戏名或关键词（如 `赛博朋克`、`樱花`、`NieR`、`Hollow Knight`）筛选点数商店动态/静态背景，点 **「试穿」** 立即载入 1920px 真实背景预览上身效果，满意后再直达 Steam 点数商店购买。
+
+```bash
+python -B scripts/steam_showcase.py points-shop -q "Cyberpunk 2077" --type animated
 ```
 
 ### 裁剪与效果预览
@@ -89,7 +105,7 @@ python -B scripts/steam_showcase.py vinyl -i cover.png -o out_record --title "Bl
 | 上传中断，部分切片已成功 | 使用原账号和原文件，点「继续上传」 | `python -B scripts/steam_showcase.py upload out_artwork --resume` |
 | 所有切片已上传，装柜失败 | 点「仅重试装柜」，复用已有作品 ID | `python -B scripts/steam_showcase.py equip out_artwork` |
 
-将 `out_artwork` 替换为原输出目录。以上两条恢复命令会连接 Steam；更多细节见 [版本更新记录](./CHANGELOG.md#106---2026-12-13)。
+将 `out_artwork` 替换为原输出目录。以上两条恢复命令会连接 Steam；更多细节见 [版本更新记录](./CHANGELOG.md#107---2026-12-13)。
 
 ## 快速开始
 
