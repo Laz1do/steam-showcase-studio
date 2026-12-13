@@ -512,10 +512,10 @@ def _update_job_progress(job: Dict[str, Any], line: str, has_upload: bool) -> No
     elif "[5/5]" in s:
         job["progress"] = max(job["progress"], 84 if has_upload else 95)
         job["stage"] = "5/5 生成离线预览页"
-    elif "[自动上传" in s or "[提交上传]" in s:
+    elif "[自动上传" in s or "[提交上传]" in s or "[提交创建 Steam 指南]" in s:
         job["progress"] = max(job["progress"], 88)
-        job["stage"] = "自动上传切片到 Steam"
-    elif "[上传成功" in s:
+        job["stage"] = "自动上传到 Steam"
+    elif "[上传成功" in s or "[指南创建成功" in s or "[自动公开发布指南]" in s or "[自动收藏黑胶指南]" in s:
         job["progress"] = min(94, max(job["progress"], 90) + 2)
     elif "[自动装配]" in s:
         job["progress"] = max(job["progress"], 95)

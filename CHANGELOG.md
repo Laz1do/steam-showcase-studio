@@ -4,6 +4,12 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.9] - 2026-12-13
+
+### Fixed
+- **Vinyl Record Real Steam Guide Upload & Favorite Guide Equip (`editguide/?appid=753`)**: Fixed an issue where uploading `record.gif` through `edititem/767/3/` was coerced into Artwork (`appid=767`) by Steam's signed `wg_hmac` form token. Vinyl upload now submits directly to Steam's official Guide creation endpoint (`steamcommunity.com/sharedfiles/editguide/?appid=753`, `appid=766`, `consumer_app_id=753`, `file_type=9`), automatically creates a minimal guide section, publishes the guide publicly, favorites it, and writes **both** `rgShowcaseConfig[15_<pid>][0][publishedfileid]` and `rgShowcaseConfig[15_<pid>][0][appid] = "753"` when equipping into **Favorite Guide Showcase (`15`)**.
+- **Steam Guide 2 MB Branding Image Cap**: Tightened vinyl GIF target encoding to `1.95 MB` (`<= 2,097,152 bytes`) with pre-upload 2 MB validation to match Valve's hard Guide branding image limit.
+
 ## [1.0.8] - 2026-12-13
 
 ### Added

@@ -16,6 +16,8 @@ from .gif_encoder import encode_steam_gif, gif_delays
 from .media import load_media
 
 VINYL_STYLES = ("clean", "grooves", "tonearm", "pulse")
+VINYL_MAX_BYTES = 2 * 1024 * 1024  # Steam Guide branding image hard limit (2,097,152 bytes)
+VINYL_TARGET_MB = 1.95
 
 
 def player_text(title, artist, lyrics, length):
@@ -222,16 +224,18 @@ def cmd_vinyl(args):
 
     print(f"[3/5] 生成旋转唱片 (style={style})", flush=True)
     frames = list(render_records(frames_in, args.size, count, args.reverse, style=style))
-    print("[4/5] GIF", flush=True)
+    print("[4/5] GIF (<=2MB Steam 指南封面规范)", flush=True)
     dither_mode = getattr(args, "dither", "sierra") or "sierra"
-    res = encode_steam_gif(frames, out / "record.gif", fps=count / args.duration, has_transparency=True,
-                           patch_tail=False, exact_loop_seconds=args.duration, dither_mode=dither_mode)
+    res = encode_steam_gif(frames, out / "record.gif", fps=count / args.duration, target_mb=VINYL_TARGET_MB,
+                           has_transparency=True, patch_tail=False, exact_loop_seconds=args.duration,
+                           dither_mode=dither_mode)
     if cache_dir.exists():
         shutil.rmtree(cache_dir, ignore_errors=True)
     expected_cs = max(res.frame_count * 2, round(args.duration * 100))
     if sum(gif_delays(res.path)) != expected_cs:
         raise ValueError("唱片时长校验失败")
 
+    within_2mb = res.size_bytes <= VINYL_MAX_BYTES
     text = player_text(args.title, args.artist, args.lyrics, args.length)
     guide_title = (args.title or "").strip() or (args.artist or "").strip() or "♫"
     (out / "player.txt").write_text(text, encoding="utf-8")
@@ -247,18 +251,20 @@ def cmd_vinyl(args):
         "style": "full",
         "vinyl_style": style,
         "guide_title": guide_title,
+        "guide_appid": "753",
+        "max_mb": 2.0,
         "player": text,
         "files": [{
             "name": res.path.name, "width": res.width, "height": res.height, "frames": res.frame_count,
             "fps": res.fps, "colors": res.colors, "size_bytes": res.size_bytes, "size_mb": round(res.size_mb, 3),
-            "within_5mb": res.within_limit, "tail_patched": False,
+            "within_2mb": within_2mb, "within_5mb": within_2mb, "tail_patched": False,
         }],
     }
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     args._json_data = {"out_dir": str(out), "manifest": manifest}
     print(f"[5/5] {res.path} · {res.size_mb:.2f} MB", flush=True)
-    if not res.within_limit:
-        args._json_data.update(error_code="OVER_5MB", error="请缩小唱片或缩短周期")
+    if not within_2mb:
+        args._json_data.update(error_code="OVER_2MB", error="Steam 指南封面不能超过 2 MB，请缩小唱片尺寸或降低帧率")
         return 1
 
     if getattr(args, "upload", False) or getattr(args, "auto_equip", False):

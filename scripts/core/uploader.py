@@ -97,6 +97,9 @@ def resolve_profile_dir(profile_dir: Optional[Path] = None) -> Path:
 
 PROFILE_HOME_URL = "https://steamcommunity.com/my/"
 SHOWCASE_EDIT_URL = "https://steamcommunity.com/my/edit/showcases"
+STEAM_GUIDE_APP_ID = "753"
+STEAM_GUIDE_CREATE_URL = f"https://steamcommunity.com/sharedfiles/editguide/?appid={STEAM_GUIDE_APP_ID}"
+STEAM_GUIDE_MAX_BYTES = 2 * 1024 * 1024
 
 
 def _meta_path(profile_dir: Path) -> Path:
@@ -324,6 +327,234 @@ def _wait_for_upload_form(page, login_timeout_sec: int = 240, headless: bool = F
     raise TimeoutError(f"等待 Steam 登录超时（>{login_timeout_sec}秒）。请登录后重试。")
 
 
+def _wait_for_guide_form(page, login_timeout_sec: int = 240, headless: bool = False) -> None:
+    """Ensure the user is signed in and Steam's official Guide creation form (`editguide/?appid=753`) is ready."""
+    page.goto(STEAM_GUIDE_CREATE_URL, wait_until="domcontentloaded", timeout=60000)
+    if not headless:
+        try:
+            page.bring_to_front()
+        except Exception:
+            pass
+
+    deadline = time.time() + login_timeout_sec
+    announced_login = False
+    while time.time() < deadline:
+        url = page.url.lower()
+        has_file_input = page.locator('#SubmitGuideForm input[type="file"], input[name="file"]').count() > 0
+        has_title = page.locator("#title, input[name='title']").count() > 0
+        if "editguide" in url and has_file_input and has_title:
+            return
+
+        if ("login" in url or not has_file_input) and not announced_login:
+            if headless or _is_isolated_windows_desktop():
+                raise RuntimeError("Steam 登录态未保存或已过期，请先在工作台扫码登录后重试。")
+            print("\n>>> 请在弹出的 Microsoft Edge 窗口中用 Steam 手机扫码登录，登录后会自动创建指南。", flush=True)
+            announced_login = True
+
+        if announced_login and "login" not in url and "steamcommunity.com" in url and "editguide" not in url:
+            if page.locator(STEAM_SELECTORS["account_logged_in"]).count() > 0:
+                page.goto(STEAM_GUIDE_CREATE_URL, wait_until="domcontentloaded", timeout=60000)
+                continue
+
+        time.sleep(1.5)
+
+    raise TimeoutError(f"等待 Steam 指南创建页超时（>{login_timeout_sec}秒）。请登录后重试。")
+
+
+def _upload_vinyl_guide(
+    page,
+    gif_path: Path,
+    custom_title: Optional[str] = None,
+    description: Optional[str] = None,
+    upload_timeout_sec: int = 90,
+    headless: bool = False,
+) -> Dict[str, str]:
+    """Create a real Steam Community Guide via `editguide/?appid=753` (file_type=9, <=2MB branding GIF),
+    add a minimal content section if required, publish it publicly, and favorite it for Showcase type 15."""
+    if gif_path.stat().st_size > STEAM_GUIDE_MAX_BYTES:
+        raise ValueError(
+            f"Steam 指南封面不能超过 2 MB: {gif_path.name} ({gif_path.stat().st_size / 1048576:.2f} MB)"
+        )
+
+    _wait_for_guide_form(page, headless=headless)
+
+    # 1. Attach record.gif as the official Guide branding image
+    file_input = page.locator('#SubmitGuideForm input[type="file"], input[name="file"]').first
+    file_input.set_input_files(str(gif_path))
+    time.sleep(1.0)
+
+    # 2. Fill title, player card description, ownership check, and category tag
+    guide_title = (custom_title or "").strip() or "♫"
+    guide_desc = (description or "").strip() or guide_title
+    prep = page.evaluate(
+        """({ title, desc }) => {
+            const titleEl = document.getElementById('title') || document.querySelector('[name="title"]');
+            if (titleEl) titleEl.value = title;
+            const descEl = document.getElementById('description') || document.querySelector('textarea[name="description"]');
+            if (descEl) descEl.value = desc;
+            const own = document.getElementById('ownership_check') || document.querySelector('input[name="ownership_check"]');
+            if (own) own.checked = true;
+            const tags = Array.from(document.querySelectorAll('#SubmitGuideForm input[name="tags[]"]'));
+            if (tags.length && !tags.some(c => c.checked)) {
+                const pref = tags.find(c => /secrets|workshop/i.test(c.value)) || tags[0];
+                pref.checked = true;
+            }
+            return {
+                title_len: titleEl ? titleEl.value.length : 0,
+                desc_len: descEl ? descEl.value.length : 0,
+                owned: Boolean(own && own.checked),
+                tagged: tags.some(c => c.checked),
+            };
+        }""",
+        {"title": guide_title, "desc": guide_desc},
+    )
+    print(f"  [指南创建表单校验] {prep}", flush=True)
+
+    # 3. Submit via Valve's native SubmitGuide() (signs & posts to ugc depot with appid=766, consumer_app_id=753, file_type=9)
+    page.evaluate(
+        """() => {
+            if (typeof window.SubmitGuide === 'function') {
+                window.SubmitGuide();
+                return 'SubmitGuide()';
+            }
+            const f = document.getElementById('SubmitGuideForm');
+            if (f) { f.submit(); return 'form.submit'; }
+            throw new Error('未找到 Steam 指南提交表单 #SubmitGuideForm');
+        }"""
+    )
+    print(f"  [提交创建 Steam 指南] {gif_path.name} ({gif_path.stat().st_size / 1048576:.2f} MB)...", flush=True)
+
+    # 4. Wait for redirect to manageguide/?id=<ID> or filedetails/?id=<ID>
+    guide_id: Optional[str] = None
+    deadline = time.time() + upload_timeout_sec
+    while time.time() < deadline:
+        cur_url = page.url
+        m = re.search(r"(?:manageguide|filedetails)/\?(?:[^#]*&)?id=(\d+)", cur_url)
+        if m:
+            guide_id = m.group(1)
+            print(f"  [指南创建成功 ✓] id={guide_id} -> {cur_url}", flush=True)
+            break
+        err_loc = page.locator(STEAM_SELECTORS["upload_error"])
+        if err_loc.count() > 0:
+            try:
+                txt = err_loc.first.inner_text(timeout=500).strip()
+                if txt and ("错误" in txt or "Error" in txt or "失败" in txt or "MB" in txt):
+                    raise RuntimeError(f"Steam 指南创建报错: {txt}")
+            except RuntimeError:
+                raise
+            except Exception:
+                pass
+        time.sleep(1.0)
+
+    if not guide_id:
+        raise TimeoutError(f"创建 Steam 指南超时（>{upload_timeout_sec}s），当前页面: {page.url}")
+
+    # 5. Add a minimal content section if needed, then publish guide publicly (visibility=0)
+    try:
+        page.wait_for_timeout(1200)
+        # Check if guide management page has an "Add Section" form/action or PublishGuide form
+        sec_res = page.evaluate(
+            """({ guideId, title, desc }) => {
+                const sid = window.g_sessionID || document.querySelector('input[name="sessionid"]')?.value || '';
+                const hasSections = document.querySelectorAll('.subSection, .guideSubSection, [id^="SubSection_"]').length > 0;
+                return { sid, hasSections, hasPublishForm: Boolean(document.getElementById('GuidePublish')), url: location.href };
+            }""",
+            {"guideId": guide_id, "title": guide_title, "desc": guide_desc},
+        )
+        sid = sec_res.get("sid") or ""
+
+        # If no content section exists yet, create 1 minimal section via Steam's native subsection form/endpoint
+        if not sec_res.get("hasSections") and sid:
+            added = page.evaluate(
+                """async ({ guideId, sid, title, desc }) => {
+                    try {
+                        const body = new URLSearchParams({
+                            sessionid: sid,
+                            id: guideId,
+                            sub_section_id: '0',
+                            title: title,
+                            description: desc,
+                        });
+                        const r = await fetch('https://steamcommunity.com/sharedfiles/savesubsection', {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                            body: body.toString(),
+                        });
+                        return { status: r.status, ok: r.ok };
+                    } catch (e) {
+                        return { error: String(e) };
+                    }
+                }""",
+                {"guideId": guide_id, "sid": sid, "title": guide_title, "desc": guide_desc},
+            )
+            print(f"  [自动补充指南章节] {added}", flush=True)
+            page.wait_for_timeout(800)
+
+        # Publish the guide publicly (try GuidePublish form + official itemsetvisibility endpoint)
+        if sid:
+            pub_res = page.evaluate(
+                """async ({ guideId, sid }) => {
+                    const out = {};
+                    try {
+                        const b1 = new URLSearchParams({ sessionid: sid, id: guideId, visibility: '0' });
+                        const r1 = await fetch('https://steamcommunity.com/sharedfiles/itemsetvisibility', {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                            body: b1.toString(),
+                        });
+                        out.setVisibility = r1.status;
+                    } catch (e) {
+                        out.setVisibilityErr = String(e);
+                    }
+                    try {
+                        const f = document.getElementById('GuidePublish');
+                        if (f) {
+                            const b2 = new URLSearchParams(new FormData(f));
+                            const r2 = await fetch(f.action || 'https://steamcommunity.com/sharedfiles/publishguide', {
+                                method: 'POST',
+                                credentials: 'include',
+                                headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                                body: b2.toString(),
+                            });
+                            out.publishGuide = r2.status;
+                        }
+                    } catch (e) {
+                        out.publishGuideErr = String(e);
+                    }
+                    return out;
+                }""",
+                {"guideId": guide_id, "sid": sid},
+            )
+            print(f"  [自动公开发布指南] {pub_res}", flush=True)
+            page.wait_for_timeout(1000)
+    except Exception as exc:
+        print(f"  [指南发布提示] 自动发布步骤遇异常（可于指南页手动点发布）: {exc}", flush=True)
+
+    # 6. Visit guide filedetails page and auto-favorite so Favorite Guide Showcase (type=15) accepts it immediately
+    details_url = f"https://steamcommunity.com/sharedfiles/filedetails/?id={guide_id}"
+    try:
+        page.goto(details_url, wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_timeout(1200)
+        fav_res = page.evaluate(
+            """() => {
+                const btn = document.getElementById('FavoriteItemBtn');
+                if (!btn) return 'no_btn';
+                if (btn.classList.contains('toggled')) return 'already_favorited';
+                btn.click();
+                return 'clicked';
+            }"""
+        )
+        if fav_res == "clicked":
+            page.wait_for_timeout(1200)
+        print(f"  [自动收藏黑胶指南] status={fav_res}", flush=True)
+    except Exception as exc:
+        print(f"  [自动收藏提示] 收藏按钮点击跳过: {exc}", flush=True)
+
+    return {"file": gif_path.name, "id": guide_id, "appid": STEAM_GUIDE_APP_ID, "url": details_url}
+
+
 def _upload_single_file(
     page,
     gif_path: Path,
@@ -362,9 +593,9 @@ def _upload_single_file(
             }
 
             const $J = window.$J || window.jQuery;
-            if (mode === 'workshop' || mode === 'guide' || mode === 'vinyl') {
-                const appId = (mode === 'guide' || mode === 'vinyl') ? 767 : 480;
-                const fileType = (mode === 'guide' || mode === 'vinyl') ? 9 : 0;
+            if (mode === 'workshop' || mode === 'guide') {
+                const appId = mode === 'guide' ? 767 : 480;
+                const fileType = mode === 'guide' ? 9 : 0;
                 if ($J) {
                     $J('[name=consumer_app_id]').val(appId);
                     $J('[name=file_type]').val(fileType);
@@ -444,24 +675,6 @@ def _upload_single_file(
         if m:
             item_id = m.group(1)
             print(f"  [上传成功 ✓] {gif_path.name} -> {cur_url}", flush=True)
-            if mode == "vinyl":
-                # Auto-favorite the newly created guide so Steam's Favorite Guide Showcase (type=15) lists it immediately
-                try:
-                    page.wait_for_timeout(1200)
-                    fav_res = page.evaluate(
-                        """() => {
-                            const btn = document.getElementById('FavoriteItemBtn');
-                            if (!btn) return 'no_btn';
-                            if (btn.classList.contains('toggled')) return 'already_favorited';
-                            btn.click();
-                            return 'clicked';
-                        }"""
-                    )
-                    if fav_res == "clicked":
-                        page.wait_for_timeout(1200)
-                    print(f"  [自动收藏黑胶指南] status={fav_res}", flush=True)
-                except Exception as exc:
-                    print(f"  [自动收藏提示] 收藏按钮点击跳过: {exc}", flush=True)
             return {"file": gif_path.name, "id": item_id, "url": cur_url}
 
         err_loc = page.locator(STEAM_SELECTORS["upload_error"])
@@ -596,18 +809,23 @@ def _equip_on_page(
     )
     cfg_key = f"{target_type}_{purchase_id}"
 
-    # Build slot->publishedfileid map
+    # Build slot->publishedfileid map (+ extra per-slot fields like [appid] required by Favorite Guide type 15)
     # For artwork/screenshot (2-piece): slot 0 = main, slot 1 = side, slots 2 & 3 = "" (cleanly hides extra small boxes!)
     # For featured (1-piece): slot 0 = main
+    # For vinyl (Favorite Guide type 15): slot 0 publishedfileid = guide_id AND slot 0 appid = "753"
     # For workshop (5-piece): slots 0..4 = 5 workshop IDs
     slot_values: Dict[int, str] = {}
+    extra_slot_fields: Dict[str, str] = {}
     if mode in ("artwork", "screenshot"):
         slot_values[0] = str(item_ids[0])
         slot_values[1] = str(item_ids[1]) if len(item_ids) > 1 else ""
         slot_values[2] = ""
         slot_values[3] = ""
-    elif mode in ("featured", "vinyl"):
+    elif mode == "featured":
         slot_values[0] = str(item_ids[0])
+    elif mode == "vinyl":
+        slot_values[0] = str(item_ids[0])
+        extra_slot_fields[f"rgShowcaseConfig[{cfg_key}][0][appid]"] = STEAM_GUIDE_APP_ID
     elif mode == "workshop":
         for k in range(5):
             slot_values[k] = str(item_ids[k]) if k < len(item_ids) else ""
@@ -615,17 +833,15 @@ def _equip_on_page(
         for k in range(4):
             slot_values[k] = str(item_ids[k]) if k < len(item_ids) else ""
 
-    # Populate Steam's exact hidden inputs `rgShowcaseConfig[<type>_<pid>][<slot>][publishedfileid]`
+    # Populate Steam's exact hidden inputs `rgShowcaseConfig[<type>_<pid>][<slot>][publishedfileid]` (+ optional `[appid]`)
     apply_res = page.evaluate(
-        """({ cfgKey, slotValues, selectId }) => {
+        """({ cfgKey, slotValues, extraFields, selectId }) => {
             const form = document.querySelector('form[action*="edit"], form');
             if (!form) throw new Error('Showcase edit form not found');
             const sel = document.getElementById(selectId);
             const container = sel ? (sel.closest('.profile_showcase_selector') || form) : form;
 
-            const updated = {};
-            for (const [slotStr, val] of Object.entries(slotValues)) {
-                const name = `rgShowcaseConfig[${cfgKey}][${slotStr}][publishedfileid]`;
+            const setHidden = (name, val) => {
                 let inp = document.querySelector(`input[name="${name}"]`);
                 if (!inp) {
                     inp = document.createElement('input');
@@ -634,11 +850,21 @@ def _equip_on_page(
                     container.appendChild(inp);
                 }
                 inp.value = val;
+            };
+
+            const updated = {};
+            for (const [slotStr, val] of Object.entries(slotValues)) {
+                const name = `rgShowcaseConfig[${cfgKey}][${slotStr}][publishedfileid]`;
+                setHidden(name, val);
+                updated[name] = val;
+            }
+            for (const [name, val] of Object.entries(extraFields || {})) {
+                setHidden(name, val);
                 updated[name] = val;
             }
             return updated;
         }""",
-        {"cfgKey": cfg_key, "slotValues": slot_values, "selectId": chosen["id"]},
+        {"cfgKey": cfg_key, "slotValues": slot_values, "extraFields": extra_slot_fields, "selectId": chosen["id"]},
     )
     print(f"  [写入展柜字段] {apply_res}", flush=True)
 
@@ -978,9 +1204,11 @@ def upload_showcase_dir(
     if not files:
         raise FileNotFoundError(f"目录中没有找到可上传的 GIF 文件: {out_dir}")
 
+    max_bytes = STEAM_GUIDE_MAX_BYTES if mode == "vinyl" else (5 * 1024 * 1024)
     for f in files:
-        if f.stat().st_size > 5 * 1024 * 1024:
-            raise ValueError(f"文件超过 Steam 5MB 上限，无法上传: {f.name} ({f.stat().st_size / 1048576:.2f} MB)")
+        if f.stat().st_size > max_bytes:
+            limit_label = "2MB (Steam 指南封面)" if mode == "vinyl" else "5MB"
+            raise ValueError(f"文件超过 Steam {limit_label} 上限，无法上传: {f.name} ({f.stat().st_size / 1048576:.2f} MB)")
 
     auto_isolated = _is_isolated_windows_desktop()
     use_headless = auto_isolated if headless is None else bool(headless)
@@ -1026,15 +1254,24 @@ def upload_showcase_dir(
                     continue
                 print(f"\n[{idx}/{len(files)}] 正在上传 {gif_path.name}...", flush=True)
                 try:
-                    res = _upload_single_file(
-                        page,
-                        gif_path=gif_path,
-                        mode=mode,
-                        blank_title=blank_title,
-                        custom_title=custom_title,
-                        description=description,
-                        headless=use_headless,
-                    )
+                    if mode == "vinyl":
+                        res = _upload_vinyl_guide(
+                            page,
+                            gif_path=gif_path,
+                            custom_title=custom_title,
+                            description=description,
+                            headless=use_headless,
+                        )
+                    else:
+                        res = _upload_single_file(
+                            page,
+                            gif_path=gif_path,
+                            mode=mode,
+                            blank_title=blank_title,
+                            custom_title=custom_title,
+                            description=description,
+                            headless=use_headless,
+                        )
                 except Exception:
                     _capture_error_screenshot(page, out_dir, "upload_error.png")
                     raise

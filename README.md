@@ -2,10 +2,10 @@
 
 <p align="center">
   <strong>简体中文</strong> · <a href="./README_EN.md">English</a><br>
-  <code>v1.0.8</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.9</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
-> **`v1.0.8` 现已发布**（GitHub Releases 同时提供 **完整版** 与 **无 AI 轻量版 Lite**）· [下载版本对比](#方式-awindows-免安装单文件版--scoop推荐普通用户) · [完整更新记录](./CHANGELOG.md#108---2026-12-13)
+> **`v1.0.9` 现已发布**（GitHub Releases 同时提供 **完整版** 与 **无 AI 轻量版 Lite**）· [下载版本对比](#方式-awindows-免安装单文件版--scoop推荐普通用户) · [完整更新记录](./CHANGELOG.md#109---2026-12-13)
 
 > 一站式 **Steam 个人资料动态 / 静态展柜定制工具**（支持 4 国语言极简本地网页工作台、Windows 免安装单文件 `.exe`、`pipx` / Scoop 一键安装，以及零 F12 自动上传装柜）。
 

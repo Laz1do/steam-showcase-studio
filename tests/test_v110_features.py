@@ -67,6 +67,9 @@ class TestV110Features(unittest.TestCase):
         mf = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(mf["vinyl_style"], "pulse")
         self.assertEqual(mf["guide_title"], "Night Sakura")
+        self.assertEqual(mf["guide_appid"], "753")
+        self.assertEqual(mf["max_mb"], 2.0)
+        self.assertTrue(mf["files"][0]["within_2mb"])
         self.assertEqual(uploader.SHOWCASE_TYPE_IDS["vinyl"], "15")
 
         browser = MagicMock()
@@ -76,16 +79,50 @@ class TestV110Features(unittest.TestCase):
             patch.object(uploader, "_get_steam_login_cookie_id", return_value="steam123"),
             patch.object(uploader, "_extract_steam_identity", return_value={}),
             patch.object(uploader, "_capture_error_screenshot"),
-            patch.object(uploader, "_upload_single_file", return_value={"file": "record.gif", "id": "999001", "url": "https://steamcommunity.com/sharedfiles/filedetails/?id=999001"}) as mock_up,
+            patch.object(uploader, "_upload_single_file") as mock_art_up,
+            patch.object(uploader, "_upload_vinyl_guide", return_value={"file": "record.gif", "id": "999001", "appid": "753", "url": "https://steamcommunity.com/sharedfiles/filedetails/?id=999001"}) as mock_guide_up,
             patch.object(uploader, "_equip_on_page", return_value={"slot_number": 1, "cfg_key": "15_0", "item_ids": ["999001"]}) as mock_eq,
         ):
             uploaded = uploader.upload_showcase_dir(out, headless=True, auto_equip=True, equip_slot=1)
             self.assertEqual(len(uploaded), 1)
-            self.assertEqual(mock_up.call_args.kwargs["mode"], "vinyl")
-            self.assertEqual(mock_up.call_args.kwargs["custom_title"], "Night Sakura")
-            self.assertIn("Night Sakura", mock_up.call_args.kwargs["description"])
+            # Must route to real Steam Guide creator (editguide/?appid=753), NEVER edititem/767/3 Artwork!
+            mock_art_up.assert_not_called()
+            mock_guide_up.assert_called_once()
+            self.assertEqual(mock_guide_up.call_args.kwargs["custom_title"], "Night Sakura")
+            self.assertIn("Night Sakura", mock_guide_up.call_args.kwargs["description"])
             self.assertEqual(mock_eq.call_args.kwargs["mode"], "vinyl")
             self.assertEqual(mock_eq.call_args.kwargs["item_ids"], ["999001"])
+
+        # Verify >2MB vinyl record is rejected cleanly before upload
+        big_dir = self.tmp / "vinyl_big"
+        big_dir.mkdir()
+        (big_dir / "record.gif").write_bytes(b"GIF89a" + b"\x00" * (2 * 1024 * 1024 + 64))
+        (big_dir / "manifest.json").write_text(json.dumps({"mode": "vinyl", "files": [{"name": "record.gif"}]}))
+        with self.assertRaises(ValueError) as ctx:
+            uploader.upload_showcase_dir(big_dir, headless=True)
+        self.assertIn("2MB", str(ctx.exception))
+
+        # Verify _equip_on_page sets BOTH publishedfileid AND appid="753" for Favorite Guide (type 15)
+        fake_page = MagicMock()
+        fake_page.url = uploader.SHOWCASE_EDIT_URL
+        eval_calls = []
+
+        def fake_eval(script, arg=None):
+            eval_calls.append((script, arg))
+            if len(eval_calls) == 1:
+                return [{"idx": 0, "id": "showcase_0_select", "value": "15", "purchaseid": "0", "label": "收藏的指南", "hasTargetOption": True}]
+            if len(eval_calls) == 2:
+                return "0"
+            if len(eval_calls) == 3:
+                return {"rgShowcaseConfig[15_0][0][publishedfileid]": "999001", "rgShowcaseConfig[15_0][0][appid]": "753"}
+            return {"profileUrl": "https://steamcommunity.com/my/", "foundIds": ["999001"], "allPresent": True}
+
+        fake_page.evaluate.side_effect = fake_eval
+        eq_res = uploader._equip_on_page(fake_page, mode="vinyl", item_ids=["999001"])
+        self.assertEqual(eq_res["cfg_key"], "15_0")
+        write_arg = eval_calls[2][1]
+        self.assertEqual(write_arg["slotValues"], {0: "999001"})
+        self.assertEqual(write_arg["extraFields"], {"rgShowcaseConfig[15_0][0][appid]": "753"})
 
     # --- Feature 5: 2x Anime Upscale + Frame Interpolation + Color Grading + GIF Dither ---
     def test_fast_upscaler_preserves_alpha_and_doubles_resolution(self):
