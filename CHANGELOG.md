@@ -4,7 +4,7 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.6] - 2026-12-13
 
 ### Added
 - **Trim & Side-by-Side Local Preview (`--draft`)**: Trim in/out points directly in the workbench, compare original vs. composite side by side (up to 3s, 6 FPS, 18 frames, local-only), toggle auto-update, or switch to simulated Steam Profile View to inspect background & panel gaps.

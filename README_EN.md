@@ -2,10 +2,10 @@
 
 <p align="center">
   <a href="./README.md">简体中文</a> · <strong>English</strong><br>
-  <code>v1.0.5</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.6</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
-> **Latest on `main` (unreleased)** · [What’s new](#local-updates) · [Changelog](./CHANGELOG.md#unreleased) · Latest release: v1.0.5.
+> **`v1.0.6` Released** (including standalone Windows `.exe`) · [What’s new](#local-updates) · [Changelog](./CHANGELOG.md#106---2026-12-13)
 
 > All-in-one **Steam Profile Showcase Builder & 4-Language Local Web Workbench** (`ZH / EN / JA / RU`) — featuring slim single-file Windows `.exe` releases, `pipx` / Scoop installs, and zero-F12 auto-upload & auto-equip.
 
@@ -60,9 +60,9 @@ Turn any local video, GIF, or static artwork into pixel-accurate Steam profile s
 
 <a id="local-updates"></a>
 
-## Latest on `main` · Unreleased
+## What’s New in v1.0.6
 
-These features are available on the `main` branch. After installing dependencies, run `python -B scripts/studio.py` from the repository root (not yet included in the `v1.0.5` binary release).
+All of the features below are included in the `v1.0.6` standalone Windows `.exe` and source workbench:
 
 ### Full-face vinyl records
 
@@ -89,7 +89,7 @@ Import a video or animation and drag the **In / out** sliders. Click **Render pr
 | Some panels uploaded before an interruption | Use the original account and files, then select **Resume upload** | `python -B scripts/steam_showcase.py upload out_artwork --resume` |
 | All panels uploaded but equipping failed | Select **Retry equip only** to reuse the uploaded IDs | `python -B scripts/steam_showcase.py equip out_artwork` |
 
-Replace `out_artwork` with the original output directory. Both recovery commands connect to Steam. See [CHANGELOG.md](./CHANGELOG.md#unreleased) for full details.
+Replace `out_artwork` with the original output directory. Both recovery commands connect to Steam. See [CHANGELOG.md](./CHANGELOG.md#106---2026-12-13) for full details.
 
 ## Quick Start
 

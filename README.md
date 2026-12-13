@@ -2,10 +2,10 @@
 
 <p align="center">
   <strong>简体中文</strong> · <a href="./README_EN.md">English</a><br>
-  <code>v1.0.5</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.6</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
-> **`main` 分支最新更新（未打包进 v1.0.5）** · [查看新增功能](#local-updates) · [版本更新记录](./CHANGELOG.md#unreleased)
+> **`v1.0.6` 现已发布**（含 Windows 单文件 `.exe`）· [查看本次新功能](#local-updates) · [完整更新记录](./CHANGELOG.md#106---2026-12-13)
 
 > 一站式 **Steam 个人资料动态 / 静态展柜定制工具**（支持 4 国语言极简本地网页工作台、Windows 免安装单文件 `.exe`、`pipx` / Scoop 一键安装，以及零 F12 自动上传装柜）。
 
@@ -60,9 +60,9 @@
 
 <a id="local-updates"></a>
 
-## 最新源码新增功能（Unreleased）
+## v1.0.6 新增亮点
 
-以下功能已合并至 `main` 分支源码，安装依赖后运行 `python -B scripts/studio.py` 即可体验（尚未包含在 `v1.0.5` 单文件安装包中）。
+以下功能已完整内置于 `v1.0.6` 单文件 `.exe` 与源码工作台：
 
 ### 全图黑胶唱片
 
@@ -89,7 +89,7 @@ python -B scripts/steam_showcase.py vinyl -i cover.png -o out_record --title "Bl
 | 上传中断，部分切片已成功 | 使用原账号和原文件，点「继续上传」 | `python -B scripts/steam_showcase.py upload out_artwork --resume` |
 | 所有切片已上传，装柜失败 | 点「仅重试装柜」，复用已有作品 ID | `python -B scripts/steam_showcase.py equip out_artwork` |
 
-将 `out_artwork` 替换为原输出目录。以上两条恢复命令会连接 Steam；更多细节见 [版本更新记录](./CHANGELOG.md#unreleased)。
+将 `out_artwork` 替换为原输出目录。以上两条恢复命令会连接 Steam；更多细节见 [版本更新记录](./CHANGELOG.md#106---2026-12-13)。
 
 ## 快速开始
 
