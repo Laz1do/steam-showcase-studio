@@ -330,7 +330,7 @@ def download_release_update(
         try:
             hasher = hashlib.sha256()
             first_bytes = b""
-            with requests.get(dl_url, headers=headers, proxies=proxies, stream=True, timeout=(15, 90)) as r:
+            with requests.get(dl_url, headers=headers, proxies=proxies, stream=True, timeout=(10, 25)) as r:
                 r.raise_for_status()
                 total = int(r.headers.get("Content-Length") or asset.get("size_bytes") or 0)
                 done = 0
@@ -408,42 +408,134 @@ def _ps_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _build_windows_updater_ps1(old_pid: int, new_exe: Path, target_exe: Path, work_dir: Path) -> str:
-    """Generate a UTF-8 PowerShell script that waits for exit, atomically swaps the exe, and relaunches it."""
+def _clean_pyinstaller_env(base_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Strip PyInstaller --onefile internal env vars and `_MEI*` PATH entries before spawning the updater.
+
+    Without stripping `_PYI_*` / `_MEIPASS2`, the newly relaunched PyInstaller `.exe` thinks it is a child
+    of the dead old bootloader (whose `_MEIxxxxx` folder was just deleted) and immediately fails/hangs!
+    """
+    src = dict(os.environ if base_env is None else base_env)
+    cleaned: Dict[str, str] = {}
+    for k, v in src.items():
+        ku = k.upper()
+        if ku.startswith("_PYI_") or ku.startswith("_MEIPASS") or ku in ("TCL_LIBRARY", "TK_LIBRARY", "PYTHONHOME", "PYTHONPATH"):
+            continue
+        if ku == "PATH":
+            parts = [p for p in v.split(os.pathsep) if p and "_MEI" not in Path(p).name.upper()]
+            cleaned[k] = os.pathsep.join(parts)
+        else:
+            cleaned[k] = v
+    return cleaned
+
+
+def _windows_powershell_exe() -> str:
+    sys_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    cand = Path(sys_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return str(cand) if cand.is_file() else "powershell.exe"
+
+
+def _build_windows_updater_ps1(
+    old_pid: int,
+    new_exe: Path,
+    target_exe: Path,
+    work_dir: Path,
+    parent_pid: int = 0,
+    log_path: Optional[Path] = None,
+    relaunch_args: Optional[List[str]] = None,
+    current_exe: Optional[Path] = None,
+) -> str:
+    """Generate a UTF-8 PowerShell script that waits for BOTH child + PyInstaller parent bootloader exit,
+    atomically swaps the exe (with `.old.bak` rollback), clears `_PYI_*` env, and relaunches cleanly."""
+    args_list = relaunch_args if relaunch_args is not None else ["--wait-port", "--no-browser"]
+    ps_args = ", ".join(_ps_quote(a) for a in args_list)
+    log_file = log_path if log_path is not None else (get_updates_dir() / "last_update.log")
+    cur_exe_val = current_exe if current_exe is not None else target_exe
     return (
         "$ErrorActionPreference = 'Stop'\n"
         f"$oldPid = {int(old_pid)}\n"
+        f"$parentPid = {int(parent_pid)}\n"
+        f"$curExe = {_ps_quote(str(cur_exe_val))}\n"
         f"$newExe = {_ps_quote(str(new_exe))}\n"
         f"$targetExe = {_ps_quote(str(target_exe))}\n"
         f"$workDir = {_ps_quote(str(work_dir))}\n"
+        f"$logFile = {_ps_quote(str(log_file))}\n"
         "$bakExe = $targetExe + '.old.bak'\n"
-        "try { Wait-Process -Id $oldPid -Timeout 25 -ErrorAction SilentlyContinue } catch {}\n"
-        "Start-Sleep -Milliseconds 350\n"
+        "$stagedExe = $targetExe + '.new.tmp'\n"
+        "function Write-UpdLog([string]$msg) {\n"
+        "  try { Add-Content -LiteralPath $logFile -Value ((Get-Date -Format 'HH:mm:ss') + ' ' + $msg) -Encoding UTF8 } catch {}\n"
+        "}\n"
+        "Write-UpdLog ('Updater started: oldPid=' + $oldPid + ' parentPid=' + $parentPid + ' target=' + $targetExe)\n"
+        "# Scrub any inherited PyInstaller bootloader environment variables so the new exe unpacks fresh\n"
+        "Get-ChildItem Env: | Where-Object { $_.Name -like '_PYI_*' -or $_.Name -like '_MEIPASS*' } | ForEach-Object {\n"
+        "  Remove-Item ('Env:' + $_.Name) -ErrorAction SilentlyContinue\n"
+        "}\n"
+        "if ($env:PATH) {\n"
+        "  $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and ($_ -notmatch '\\\\_MEI[^\\\\]*$') }) -join ';'\n"
+        "}\n"
+        "# Wait for child Python process AND parent PyInstaller bootloader process to release the exe handle\n"
+        "foreach ($waitId in @($oldPid, $parentPid)) {\n"
+        "  if ($waitId -gt 0) {\n"
+        "    try {\n"
+        "      $proc = Get-Process -Id $waitId -ErrorAction SilentlyContinue\n"
+        "      if ($proc) {\n"
+        "        $pPath = ''\n"
+        "        try { $pPath = $proc.Path } catch {}\n"
+        "        if ($waitId -eq $oldPid -or ($pPath -and ($pPath -ieq $curExe -or $pPath -ieq $targetExe))) {\n"
+        "          Write-UpdLog ('Waiting for PID ' + $waitId)\n"
+        "          Wait-Process -Id $waitId -Timeout 30 -ErrorAction SilentlyContinue\n"
+        "        }\n"
+        "      }\n"
+        "    } catch {}\n"
+        "  }\n"
+        "}\n"
+        "Start-Sleep -Milliseconds 400\n"
+        "# Stage copy into target folder first so final swap is an instantaneous same-volume rename\n"
+        "$copyOk = $false\n"
+        "try {\n"
+        "  if (Test-Path -LiteralPath $stagedExe) { Remove-Item -LiteralPath $stagedExe -Force -ErrorAction SilentlyContinue }\n"
+        "  Copy-Item -LiteralPath $newExe -Destination $stagedExe -Force\n"
+        "  $copyOk = $true\n"
+        "  Write-UpdLog 'Staged new exe into target directory'\n"
+        "} catch {\n"
+        "  Write-UpdLog ('Stage copy failed: ' + $_.Exception.Message)\n"
+        "}\n"
         "$replaced = $false\n"
-        "for ($i = 0; $i -lt 24; $i++) {\n"
-        "  try {\n"
-        "    if (Test-Path -LiteralPath $bakExe) { Remove-Item -LiteralPath $bakExe -Force -ErrorAction SilentlyContinue }\n"
-        "    if (Test-Path -LiteralPath $targetExe) { Move-Item -LiteralPath $targetExe -Destination $bakExe -Force }\n"
-        "    Copy-Item -LiteralPath $newExe -Destination $targetExe -Force\n"
-        "    if (Test-Path -LiteralPath $bakExe) { Remove-Item -LiteralPath $bakExe -Force -ErrorAction SilentlyContinue }\n"
-        "    $replaced = $true\n"
-        "    break\n"
-        "  } catch {\n"
-        "    if ((-not (Test-Path -LiteralPath $targetExe)) -and (Test-Path -LiteralPath $bakExe)) {\n"
-        "      Move-Item -LiteralPath $bakExe -Destination $targetExe -Force -ErrorAction SilentlyContinue\n"
+        "if ($copyOk) {\n"
+        "  for ($i = 0; $i -lt 40; $i++) {\n"
+        "    try {\n"
+        "      if (Test-Path -LiteralPath $bakExe) { Remove-Item -LiteralPath $bakExe -Force -ErrorAction SilentlyContinue }\n"
+        "      if (Test-Path -LiteralPath $targetExe) { Move-Item -LiteralPath $targetExe -Destination $bakExe -Force }\n"
+        "      Move-Item -LiteralPath $stagedExe -Destination $targetExe -Force\n"
+        "      if (Test-Path -LiteralPath $bakExe) { Remove-Item -LiteralPath $bakExe -Force -ErrorAction SilentlyContinue }\n"
+        "      $replaced = $true\n"
+        "      Write-UpdLog ('Swap succeeded on attempt ' + ($i + 1))\n"
+        "      break\n"
+        "    } catch {\n"
+        "      Write-UpdLog ('Swap retry ' + ($i + 1) + ': ' + $_.Exception.Message)\n"
+        "      if ((-not (Test-Path -LiteralPath $targetExe)) -and (Test-Path -LiteralPath $bakExe)) {\n"
+        "        Move-Item -LiteralPath $bakExe -Destination $targetExe -Force -ErrorAction SilentlyContinue\n"
+        "      }\n"
+        "      Start-Sleep -Milliseconds 500\n"
         "    }\n"
-        "    Start-Sleep -Milliseconds 400\n"
         "  }\n"
         "}\n"
         "if ($replaced -and (Test-Path -LiteralPath $targetExe)) {\n"
-        "  Start-Process -FilePath $targetExe -WorkingDirectory $workDir\n"
+        "  Write-UpdLog 'Launching updated executable'\n"
+        "  try {\n"
+        f"    Start-Process -FilePath $targetExe -ArgumentList @({ps_args}) -WorkingDirectory $workDir\n"
+        "  } catch {\n"
+        "    Write-UpdLog ('Launch failed: ' + $_.Exception.Message)\n"
+        "  }\n"
+        "} else {\n"
+        "  Write-UpdLog 'Update swap failed; cleaning staged temp'\n"
+        "  if (Test-Path -LiteralPath $stagedExe) { Remove-Item -LiteralPath $stagedExe -Force -ErrorAction SilentlyContinue }\n"
         "}\n"
         "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\n"
     )
 
 
 def launch_windows_self_update(new_exe_path: Path, target_edition: str) -> Dict[str, Any]:
-    """Spawn a detached PowerShell updater to swap the running `.exe` once this process exits and relaunch."""
+    """Spawn a clean, detached PowerShell updater to swap the running `.exe` once this process exits and relaunch."""
     if not can_self_update_exe():
         raise RuntimeError("当前为源码运行模式，不支持直接替换 .exe（请使用已下载的新版 .exe 或执行 pip install -U steam-showcase-studio）。")
 
@@ -464,24 +556,38 @@ def launch_windows_self_update(new_exe_path: Path, target_edition: str) -> Dict[
             f"当前程序所在目录无写入权限（{cur_exe.parent}）。新版本已下载校验完毕，请点击「打开文件夹」手动替换。"
         )
 
+    updates_root.mkdir(parents=True, exist_ok=True)
+    log_path = updates_root / "last_update.log"
     ps1_path = Path(tempfile.gettempdir()) / f"sss_apply_update_{uuid.uuid4().hex[:10]}.ps1"
-    ps1_text = _build_windows_updater_ps1(os.getpid(), src, target_exe, cur_exe.parent)
+    parent_pid = os.getppid() if hasattr(os, "getppid") else 0
+    ps1_text = _build_windows_updater_ps1(
+        old_pid=os.getpid(),
+        new_exe=src,
+        target_exe=target_exe,
+        work_dir=cur_exe.parent,
+        parent_pid=parent_pid,
+        log_path=log_path,
+        current_exe=cur_exe,
+    )
     # Write with UTF-8 BOM so Windows PowerShell 5.1 parses Chinese / Unicode paths losslessly
     ps1_path.write_bytes(b"\xef\xbb\xbf" + ps1_text.encode("utf-8"))
 
-    creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    # Use CREATE_NO_WINDOW (NOT DETACHED_PROCESS!) + DEVNULL stdio + scrubbed PyInstaller env
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     subprocess.Popen(
         [
-            "powershell.exe",
+            _windows_powershell_exe(),
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
-            "-WindowStyle",
-            "Hidden",
             "-File",
             str(ps1_path),
         ],
-        cwd=str(cur_exe.parent),
+        cwd=str(tempfile.gettempdir()),
+        env=_clean_pyinstaller_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         close_fds=True,
         creationflags=creationflags,
     )
@@ -490,4 +596,5 @@ def launch_windows_self_update(new_exe_path: Path, target_edition: str) -> Dict[
         "restarting": True,
         "target_exe": str(target_exe),
         "same_edition": same_ed,
+        "log_path": str(log_path),
     }

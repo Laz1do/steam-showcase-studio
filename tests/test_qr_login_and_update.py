@@ -486,16 +486,37 @@ class TestSteamQrAndUpdateCheck(unittest.TestCase):
             self.assertTrue(Path(res["path"]).is_file())
             self.assertGreaterEqual(len(calls), 3)  # SHA256 + failed gh-proxy + succeeded ghfast
 
-        # Verify PS1 helper safely quotes apostrophes & Unicode paths + includes rollback
+        # Verify PyInstaller env scrubber strips all _PYI_* / _MEIPASS* / _MEI PATH entries
+        cleaned = update_check._clean_pyinstaller_env({
+            "PATH": r"C:\Temp\_MEI12345;C:\Windows\System32;D:\Tools",
+            "_PYI_PARENT_PROCESS_LEVEL": "1",
+            "_PYI_ARCHIVE_FILE": r"C:\app.exe",
+            "_MEIPASS2": r"C:\Temp\_MEI12345",
+            "PYTHONHOME": r"C:\Temp\_MEI12345",
+            "USERPROFILE": r"C:\Users\demo",
+        })
+        self.assertNotIn("_PYI_PARENT_PROCESS_LEVEL", cleaned)
+        self.assertNotIn("_PYI_ARCHIVE_FILE", cleaned)
+        self.assertNotIn("_MEIPASS2", cleaned)
+        self.assertNotIn("PYTHONHOME", cleaned)
+        self.assertNotIn("_MEI12345", cleaned["PATH"])
+        self.assertIn("System32", cleaned["PATH"])
+        self.assertEqual(cleaned["USERPROFILE"], r"C:\Users\demo")
+
+        # Verify PS1 helper safely quotes apostrophes & Unicode paths, scrubs _PYI_*, waits for dual PIDs & rolls back
         ps1 = update_check._build_windows_updater_ps1(
             12345,
             Path("C:/Users/小明's/new.exe"),
             Path("C:/Users/小明's/SteamShowcaseStudio-win64-lite.exe"),
             Path("C:/Users/小明's"),
+            parent_pid=54321,
         )
         self.assertIn("小明''s", ps1)
-        self.assertIn("Wait-Process -Id $oldPid", ps1)
+        self.assertIn("$parentPid = 54321", ps1)
+        self.assertIn("Wait-Process -Id $waitId", ps1)
+        self.assertIn("_PYI_*", ps1)
         self.assertIn(".old.bak", ps1)
+        self.assertIn("--wait-port", ps1)
         self.assertIn("Start-Process -FilePath $targetExe", ps1)
 
 

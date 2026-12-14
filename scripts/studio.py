@@ -101,6 +101,8 @@ MEDIA_EXTS = VIDEO_EXTS | IMAGE_EXTS | GIF_EXTS
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024  # 512 MB sanity limit
 
 STUDIO_TOKEN = secrets.token_urlsafe(24)
+SERVER_BOOT_ID = uuid.uuid4().hex[:10]
+ACTIVE_SERVER: Optional[ThreadingHTTPServer] = None
 JOBS: Dict[str, Dict[str, Any]] = {}
 JOB_PROCS: Dict[str, subprocess.Popen] = {}
 JOB_THREADS: Dict[str, int] = {}
@@ -117,10 +119,16 @@ UPDATE_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
 
 
-def _schedule_self_exit(delay_sec: float = 0.6) -> None:
-    """Exit the current process cleanly after flushing the HTTP response so the updater can swap the exe."""
+def _schedule_self_exit(delay_sec: float = 0.35) -> None:
+    """Release the listening socket and exit cleanly so the detached updater can swap the exe immediately."""
     def _do_exit() -> None:
         time.sleep(delay_sec)
+        srv = ACTIVE_SERVER
+        if srv is not None:
+            try:
+                srv.socket.close()
+            except Exception:
+                pass
         os._exit(0)
 
     threading.Thread(target=_do_exit, daemon=True).start()
@@ -956,6 +964,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             ffmpeg_ok = any(c["id"] == "ffmpeg" and c["installed"] for c in comps)
             self._send_json({
                 "version": __version__,
+                "boot_id": SERVER_BOOT_ID,
                 "edition": "full" if ai_rt else "lite",
                 "bundled_edition": bundled_ed,
                 "is_frozen": bool(getattr(sys, "frozen", False)),
@@ -1564,7 +1573,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, 400)
                 return
             self._send_json(applied)
-            _schedule_self_exit(0.6)
+            _schedule_self_exit(0.35)
             return
 
         if parsed.path == "/api/steam/qr/start":
@@ -1705,13 +1714,14 @@ class StudioHandler(BaseHTTPRequestHandler):
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    global INITIAL_FILE
+    global INITIAL_FILE, ACTIVE_SERVER
     ap = argparse.ArgumentParser(description="Steam 展柜可视化本地工作台")
     ap.add_argument("file", nargs="?", default=None, help="可选：启动时自动导入的素材路径")
     ap.add_argument("--port", type=int, default=None, help="指定端口（默认优先使用 18765，占用则自动分配）")
     ap.add_argument("--open", action="store_true", help="兼容参数：启动后自动打开默认浏览器（现已为默认行为）")
     ap.add_argument("--no-browser", action="store_true", help="不自动打开浏览器（用于服务器、终端或自动化测试）")
     ap.add_argument("--no-update-check", action="store_true", help="启动时不检查 GitHub 新版本")
+    ap.add_argument("--wait-port", action="store_true", help="重启更新时等待旧进程释放 18765 端口后再绑定")
     args = ap.parse_args(argv)
 
     if args.no_update_check or args.port == 0:
@@ -1732,10 +1742,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.port is not None:
         server = ThreadingHTTPServer(("127.0.0.1", args.port), StudioHandler)
     else:
-        try:
-            server = ThreadingHTTPServer(("127.0.0.1", 18765), StudioHandler)
-        except OSError:
+        server = None
+        retries = 16 if args.wait_port else 1
+        for _ in range(retries):
+            try:
+                server = ThreadingHTTPServer(("127.0.0.1", 18765), StudioHandler)
+                break
+            except OSError:
+                if retries > 1:
+                    time.sleep(0.35)
+        if server is None:
             server = ThreadingHTTPServer(("127.0.0.1", 0), StudioHandler)
+    ACTIVE_SERVER = server
 
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}/"

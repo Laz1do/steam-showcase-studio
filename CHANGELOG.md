@@ -4,6 +4,15 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.15] - 2026-12-14
+
+### Fixed
+- **Windows In-App Self-Update Hang / Deadlock**: Fixed four root causes that caused clicking "Restart & Apply" inside the frozen PyInstaller `--onefile` `.exe` to hang:
+  1. **PyInstaller Environment Leak**: Scrubbed `_PYI_*`, `_MEIPASS*`, `PYTHONHOME`, and `_MEI*` `PATH` entries before launching PowerShell and inside the `.ps1` script so the newly relaunched `.exe` unpacks fresh instead of trying to attach to the deleted old `_MEI` directory.
+  2. **Two-Process Bootloader Wait + Staged Atomic Rename**: Updated the updater script to wait for BOTH the child Python PID and parent PyInstaller bootloader PID to exit, pre-stage the new `.exe` in the target folder, and perform a 2 ms same-volume atomic rename (40 retries with `.old.bak` rollback + diagnostic logging to `~/.steam-showcase/updates/last_update.log`), launched via `CREATE_NO_WINDOW` + `DEVNULL` stdio instead of `DETACHED_PROCESS`.
+  3. **Deterministic Port 18765 Reclaim (`--wait-port`)**: Added immediate listening socket close before exit plus `--wait-port` retry loop on relaunch so the new `.exe` reliably reclaims `http://127.0.0.1:18765/` instead of drifting to a random port.
+  4. **Resilient Browser Restart Poller (`boot_id`)**: Exposed a unique `boot_id` on `/api/init` so the browser waits for the actual new process to come up, displays a live restart elapsed timer, and shows a clear fallback recovery option if restart ever times out.
+
 ## [1.0.14] - 2026-12-14
 
 ### Fixed

@@ -2410,6 +2410,7 @@ const state = {
   focusX: 0.5,
   focusY: 0.5,
   version: '',
+  bootId: '',
   bundledEdition: 'full',
   isFrozen: false,
   canSelfUpdate: false,
@@ -3984,6 +3985,7 @@ async function init() {
   const resp = await fetch('/api/init');
   const data = await resp.json();
   state.version = data.version || '';
+  state.bootId = data.boot_id || '';
   state.bundledEdition = data.bundled_edition || (data.ai_runtime === false ? 'lite' : 'full');
   state.isFrozen = Boolean(data.is_frozen);
   state.canSelfUpdate = Boolean(data.can_self_update);

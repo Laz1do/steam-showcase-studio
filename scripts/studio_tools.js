@@ -111,6 +111,7 @@ const labels = {
   upd_ready_replace:['SHA256 校验通过！点击「立即重启并应用」即可自动替换并启动新版本。','SHA256 verified! Click Restart & Apply to swap and relaunch automatically.','SHA256 検証完了！「再起動して適用」で自動更新・再起動します。','SHA256 проверен! Нажмите «Перезапустить и применить» для замены и запуска.'],
   upd_ready_manual:['SHA256 校验通过！新版本 .exe 已下载完毕，可点击「打开文件夹」直接运行或替换。','SHA256 verified! The new .exe is ready — click Open Folder to run or copy it.','SHA256 検証完了！フォルダを開いて新版 .exe を実行・置換できます。','SHA256 проверен! Новый .exe скачан — откройте папку для запуска или замены.'],
   upd_restarting:['正在应用新版本并重启，完成后将自动刷新页面…','Applying update and restarting… This page will reload automatically.','更新を適用して再起動中…完了後に自動で再読み込みします。','Применение обновления и перезапуск… Страница обновится автоматически.'],
+  upd_restart_timeout:['等待新版本重启超时，请手动双击新版 .exe 启动（或点击「打开文件夹」查看缓存与日志 last_update.log）。','Timed out waiting for restart. Please launch the updated .exe manually (or click Open Folder to inspect last_update.log).','再起動の待機がタイムアウトしました。新版 .exe を手動で起動するか、フォルダを開いて last_update.log をご確認ください。','Истекло время ожидания перезапуска. Запустите обновлённый .exe вручную или откройте папку (last_update.log).'],
   upd_source_hint:['源码模式：可下载新版 Windows .exe，或执行 pip install -U steam-showcase-studio','Source mode: download the Windows .exe or run pip install -U steam-showcase-studio','ソース実行中：Windows .exe 取得または pip install -U steam-showcase-studio','Режим исходников: скачайте .exe или выполните pip install -U steam-showcase-studio'],
   anim_hint_guide:['指南展柜走 Steam 官方指南接口（editguide），动态单格上限 ≤2MB；静态输出无损 PNG','Guide Showcase uses Steam official editguide (file_type=9, ≤2MB per panel).','ガイドショーケースは公式 editguide（上限 2MB／枚）を使用します。','Витрина руководств использует официальный editguide (≤2 МБ на панель).'],
   warn_workshop_web:['Steam 已在服务端封堵网页创意工坊（480/0）上传，强传会误存为艺术作品；本模式仅支持「仅本地生成」导出 5 格切片。','Valve patched web Workshop (480/0) uploads via wg_hmac (they default to Artwork). Workshop mode is local-export only.','Steam の仕様変更により Web からのワークショップ偽装アップロード（480/0）は無効です。ローカル出力のみ対応します。','Steam закрыл веб-загрузку мастерской (480/0) через wg_hmac. Доступен только локальный экспорт.'],
@@ -962,22 +963,38 @@ async function openUpdateDir() {
 }
 
 function waitForRestartReload(expectedVersion) {
+  const prevBoot = state.bootId || '';
+  const startedAt = Date.now();
   let attempts = 0;
+  const maxAttempts = 45;
   const tick = async () => {
     attempts++;
+    const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+    const msgEl = byId('upd-prog-msg');
+    if (msgEl) msgEl.textContent = `${t('upd_restarting')} (${elapsed}s)`;
     try {
       const r = await fetch('/api/init', { cache: 'no-store' });
       if (r.ok) {
         const d = await r.json();
-        if (attempts >= 2 || (expectedVersion && d.version === expectedVersion)) {
+        const bootChanged = Boolean(d.boot_id && prevBoot && d.boot_id !== prevBoot);
+        const verMatched = Boolean(expectedVersion && d.version === expectedVersion && d.version !== state.version);
+        if (bootChanged || verMatched || (!prevBoot && attempts >= 3)) {
           location.reload();
           return;
         }
       }
     } catch (_) {}
-    if (attempts < 40) setTimeout(tick, 1200);
+    if (attempts < maxAttempts) {
+      setTimeout(tick, 1000);
+    } else {
+      if (msgEl) msgEl.textContent = t('upd_restart_timeout');
+      const applyBtn = byId('btn-upd-apply');
+      if (applyBtn) applyBtn.disabled = false;
+      const dirBtn = byId('btn-upd-open-dir');
+      if (dirBtn) dirBtn.hidden = false;
+    }
   };
-  setTimeout(tick, 1800);
+  setTimeout(tick, 1500);
 }
 
 async function applyDownloadedUpdate() {
