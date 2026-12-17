@@ -2,10 +2,10 @@
 
 <p align="center">
   <a href="./README.md">简体中文</a> · <strong>English</strong><br>
-  <code>v1.0.10</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.16</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
-> **`v1.0.10` Released** (includes both **Full** & smaller **Lite / No-AI** Windows `.exe` downloads) · [Download Options](#option-a-windows-standalone-executable--scoop-no-python-needed) · [Changelog](./CHANGELOG.md#1010---2026-12-13)
+> **`v1.0.16` Released** (includes both **Full** & smaller **Lite / No-AI** Windows `.exe` downloads) · [Download Options](#option-a-windows-standalone-executable--scoop-no-python-needed) · [Changelog](./CHANGELOG.md)
 
 > All-in-one **Steam Profile Showcase Builder & 4-Language Local Web Workbench** (`ZH / EN / JA / RU`) — featuring slim single-file Windows `.exe` releases, `pipx` / Scoop installs, and zero-F12 auto-upload & auto-equip.
 
@@ -96,6 +96,8 @@ python -B scripts/steam_showcase.py points-shop -q "Cyberpunk 2077" --type anima
 ### Trim and preview
 
 Import a video or animation and drag the **In / out** sliders. Click **Render preview** to compare the original and composite side by side. **Auto update** refreshes the preview after you stop adjusting settings. **Profile view** shows the background and panel gaps. Previews stay local and use up to 3 seconds at 6 FPS (18 frames).
+
+**Shared preview and build queue.** Queued jobs show 0% and the number of jobs ahead, including how many are previews. Once processing starts, the workbench shows the stage and progress. If you change settings repeatedly during a preview, only the latest settings are rendered next. **Cancel preview** stops the current preview and clears pending changes for this tab without cancelling a submitted build.
 
 ### Batch processing and recovery
 

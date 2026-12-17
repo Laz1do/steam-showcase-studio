@@ -4,6 +4,16 @@ All notable changes to **Steam Showcase Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.0.16] - 2026-12-17
+
+### Fixed
+
+- 修正工作台把排队进度 0% 显示成 10% 的问题。预览和正式制作均显示前方任务数及其中的预览数，运行时显示处理阶段和进度。
+- 同一页面连续调整预览参数时，只保留最新的待处理请求，避免旧预览堆积。新增「取消预览」，仅针对本页预览。
+- 队列跳过已清理的取消记录，避免后台线程退出后，后续任务一直等待。无需迁移设置。
+
 ## [1.0.15] - 2026-12-14
 
 ### Fixed

@@ -2,10 +2,10 @@
 
 <p align="center">
   <strong>简体中文</strong> · <a href="./README_EN.md">English</a><br>
-  <code>v1.0.10</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
+  <code>v1.0.16</code> · <a href="./LICENSE">MIT License</a> · Windows / macOS / Linux · <a href="https://github.com/Laz1do/steam-showcase-studio/releases">Releases</a>
 </p>
 
-> **`v1.0.10` 现已发布**（GitHub Releases 同时提供 **完整版** 与 **无 AI 轻量版 Lite**）· [下载版本对比](#方式-awindows-免安装单文件版--scoop推荐普通用户) · [完整更新记录](./CHANGELOG.md#1010---2026-12-13)
+> **`v1.0.16` 现已发布**（GitHub Releases 同时提供 **完整版** 与 **无 AI 轻量版 Lite**）· [下载版本对比](#方式-awindows-免安装单文件版--scoop推荐普通用户) · [完整更新记录](./CHANGELOG.md)
 
 > 一站式 **Steam 个人资料动态 / 静态展柜定制工具**（支持 4 国语言极简本地网页工作台、Windows 免安装单文件 `.exe`、`pipx` / Scoop 一键安装，以及零 F12 自动上传装柜）。
 
@@ -96,6 +96,8 @@ python -B scripts/steam_showcase.py points-shop -q "Cyberpunk 2077" --type anima
 ### 裁剪与效果预览
 
 导入视频或动图，拖动「入点 / 出点」选择片段。点「预览成品」并排查看原片和合成效果。勾选「自动更新」后，停止调参时会重新生成预览。「模拟主页」用于检查背景和切片间隙。预览最多 3 秒、6 FPS、18 帧，不会上传。
+
+**预览和制作共用队列**。排队时进度为 0%，界面显示前方任务数和其中的预览数。开始处理后可查看当前阶段和进度。连续调参时，当前预览结束后只按最新设置再预览一次。点「取消预览」可中止本页的预览并清除待更新请求，已提交的正式制作任务不受影响。
 
 ### 批量制作与任务恢复
 
