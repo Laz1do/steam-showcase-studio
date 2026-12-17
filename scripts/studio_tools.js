@@ -136,6 +136,10 @@ const labels = {
   empty:['暂无任务','No jobs yet','履歴なし','Нет задач'],
   copied:['已复制','Copied','コピー済み','Скопировано'],
   queued:['排队中','Queued','待機中','В очереди'],
+  queueAhead:['前方任务','Jobs ahead','先行タスク','Задач впереди'],
+  queueDrafts:['其中预览','Previews','うちプレビュー','Из них предпросмотров'],
+  cancelPreview:['取消预览','Cancel preview','プレビューを中止','Отменить просмотр'],
+  previousPreview:['等待上次预览结束','Waiting for previous preview','前のプレビューの終了を待機中','Ожидание предыдущего просмотра'],
   running:['制作中','Running','処理中','В работе'],
   done:['已完成','Complete','完了','Готово'],
   cancelled:['已取消','Cancelled','キャンセル','Отменено'],
@@ -236,7 +240,15 @@ function updateRecord() {
     '⏮   Ⅱ   ⏭      00:00 / '+(v.length || '03:30')+'     ♫'].filter(Boolean).join('\n');
 }
 
-let previewVersion=0, previewTimer, rendering=false, renderAgain=false;
+function jobStatusText(job) {
+  if(job.status!=='queued') return job.stage || t(job.status);
+  let label=t('queued');
+  if(job.ahead) label+=' · '+t('queueAhead')+' '+job.ahead;
+  if(job.previews_ahead) label+=' · '+t('queueDrafts')+' '+job.previews_ahead;
+  return label;
+}
+
+let previewVersion=0, previewTimer, renderingVersion=null, nextPreview=null, previewJob=null;
 function mediaTools() {
   previewVersion++;
   byId('preview-tools').hidden=false;
@@ -275,7 +287,11 @@ function profileView() {
 
 async function preview(trigger) {
   if(!state.filePath || state.mode==='vinyl') return;
-  if(rendering) {renderAgain=true; return;}
+  clearTimeout(previewTimer);
+  if(renderingVersion!==null) {
+    if(renderingVersion!==previewVersion) nextPreview=trigger==='auto'?'auto':'manual';
+    return;
+  }
   const needFfmpeg = state.anim!=='static' || (state.mediaInfo && state.mediaInfo.kind==='video');
   if(needFfmpeg && state.ffmpeg===false) {
     byId('preview-status').textContent=t('comp_need_prefix')+t('comp_ffmpeg_name');
@@ -294,7 +310,7 @@ async function preview(trigger) {
     } else return;
   }
   const version=previewVersion;
-  rendering=true;
+  renderingVersion=version;
   const status=byId('preview-status');
   status.textContent=t('running')+'…';
   try {
@@ -302,12 +318,21 @@ async function preview(trigger) {
       media_duration:state.mediaInfo.duration,media_fps:state.mediaInfo.fps};
     if(p.media_duration) p.media_duration=Math.max(.1,p.media_duration-Number(p.start||0));
     const {job_id}=await studioRequest('/api/draft',p);
+    previewJob=job_id;
+    const cancel=byId('cancel-preview');
+    cancel.hidden=false;
+    cancel.disabled=false;
     let job;
+    // Keep tracking an obsolete render until it stops occupying the shared worker.
+    // A changed setting only replaces the pending request, never the running one.
     do {
       await new Promise(resolve=>setTimeout(resolve,400));
       job=await studioRequest('/api/job/'+job_id);
-      if(version!==previewVersion) return;
+      const label=jobStatusText(job)+' · '+(job.progress ?? 0)+'%';
+      status.textContent=version===previewVersion ? label : t('previousPreview')+' · '+label;
     } while(['queued','running'].includes(job.status));
+    if(version!==previewVersion) { status.textContent=''; return; }
+    if(job.status==='cancelled') { status.textContent=t('cancelled'); return; }
     if(job.status!=='done') throw Error(job.logs.trim().split('\n').filter(l=>!l.startsWith('[退出码')).at(-1)||job.stage);
     if(state.cutout==='ai') state.aiModelReady=true;
     const original=byId('cover-front').firstElementChild.cloneNode(true);
@@ -331,13 +356,14 @@ async function preview(trigger) {
     byId('compare').hidden=false;
     profileView();
     status.textContent='';
-  } catch(e) { status.textContent=e.message; }
+  } catch(e) { status.textContent=version===previewVersion ? e.message : ''; }
   finally {
-    rendering=false;
-    if(renderAgain) {
-      renderAgain=false;
-      if(byId('auto-preview').checked) preview('auto');
-    }
+    renderingVersion=null;
+    previewJob=null;
+    byId('cancel-preview').hidden=true;
+    const pending=nextPreview;
+    nextPreview=null;
+    if(pending==='manual' || (pending==='auto' && byId('auto-preview').checked)) preview(pending);
   }
 }
 function showStats(job,parts) {
@@ -349,8 +375,9 @@ function showStats(job,parts) {
 const settingsSelector='input[id^=opt-],select[id^=opt-],#vinyl-tools input,#vinyl-tools select,#vinyl-tools textarea';
 function changed() {
   previewVersion++;
+  nextPreview=null;
   byId('compare').hidden=true;
-  byId('preview-status').textContent='';
+  byId('preview-status').textContent=renderingVersion===null ? '' : t('previousPreview');
   clearTimeout(previewTimer);
   if(byId('auto-preview').checked) previewTimer=setTimeout(()=>preview('auto'),700);
 }
@@ -1051,6 +1078,21 @@ async function initTools() {
   };
   action('copy-player',()=>copyText(byId('player').textContent));
   action('preview-btn',preview);
+  action('cancel-preview',async()=>{
+    const id=previewJob;
+    if(!id) return;
+    clearTimeout(previewTimer);
+    nextPreview=null;
+    byId('cancel-preview').disabled=true;
+    try {
+      await studioRequest('/api/job/'+id+'/cancel',{});
+    } catch(e) {
+      if(previewJob===id) {
+        byId('cancel-preview').disabled=false;
+        throw e;
+      }
+    }
+  });
   action('btn-shop-search',searchPointsShop);
   action('btn-reset-grade',()=>{
     for (const k of ['brightness','contrast','saturation','temperature']) {
@@ -1076,7 +1118,13 @@ async function initTools() {
     });
   });
   byId('profile-preview').onchange=profileView;
-  byId('auto-preview').onchange=()=>{ if(!byId('auto-preview').checked) renderAgain=false; changed(); };
+  byId('auto-preview').onchange=()=>{
+    if(byId('auto-preview').checked) changed();
+    else {
+      clearTimeout(previewTimer);
+      if(nextPreview==='auto') nextPreview=null;
+    }
+  };
   for(const id of ['trim-in','trim-out']) {
     byId(id).oninput=()=>{
       const length=state.mediaInfo.duration;

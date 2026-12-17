@@ -1675,6 +1675,7 @@
           </div>
           <div class="studio-row">
             <button class="btn btn-secondary btn-compact" id="preview-btn" data-i18n="draftPreview"></button>
+            <button class="btn btn-ghost btn-compact" id="cancel-preview" data-i18n="cancelPreview" hidden></button>
             <label><input type="checkbox" id="auto-preview"> <span data-i18n="autoPreview"></span></label>
             <label><input type="checkbox" id="profile-preview"> <span data-i18n="profilePreview"></span></label>
             <span class="block-hint grow" id="preview-status" aria-live="polite"></span>
@@ -3815,7 +3816,7 @@ async function startBuild() {
   const badge = document.getElementById('log-modal-badge');
   badge.className = 'status-inline';
   badge.textContent = '运行中';
-  setProgressUI(6, '正在启动处理流水线');
+  setProgressUI(0, '正在提交任务');
   const cancelBtn = document.getElementById('btn-cancel-job');
   cancelBtn.style.display = 'inline-flex';
   cancelBtn.disabled = false;
@@ -3866,7 +3867,7 @@ async function pollJob() {
     logEl.scrollTop = logEl.scrollHeight;
 
     if (job.status === 'running' || job.status === 'queued') {
-      setProgressUI(job.progress || 10, job.stage || '处理中…');
+      setProgressUI(job.progress ?? 0, jobStatusText(job));
       pollTimer = setTimeout(pollJob, 750);
       return;
     }

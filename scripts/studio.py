@@ -774,11 +774,34 @@ def _restore_history():
             JOBS[job["id"]] = job
 
 
+def _job_snapshot(jid):
+    """Include live FIFO counts without exposing other jobs' files or logs."""
+    with QUEUE_LOCK:
+        job = JOBS.get(jid)
+        if not job:
+            return None
+        result = job.copy()
+        if result["status"] == "queued":
+            ahead = previews = 0
+            # enqueue inserts into JOBS and WORK together under QUEUE_LOCK.
+            for key, other in JOBS.copy().items():
+                if key == jid:
+                    break
+                if other["status"] in ("queued", "running"):
+                    ahead += 1
+                    previews += int(bool(other.get("draft")))
+            result.update(ahead=ahead, previews_ahead=previews)
+        return result
+
+
 def _worker():
     while True:
         jid = WORK.get()
-        job = JOBS[jid]
+        job = JOBS.get(jid)
         try:
+            # A cancelled draft can age out of the cache before it reaches the worker.
+            if job is None:
+                continue
             with QUEUE_LOCK:
                 if job["status"] == "cancelled":
                     continue
@@ -1349,11 +1372,11 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         if parsed.path.startswith("/api/job/"):
             jid = parsed.path.split("/")[-1]
-            job = JOBS.get(jid)
+            job = _job_snapshot(jid)
             if not job:
                 self._send_json({"error": "Job not found"}, 404)
                 return
-            self._send_json(job.copy())
+            self._send_json(job)
             return
 
         self.send_error(404)
