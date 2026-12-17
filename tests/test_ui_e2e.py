@@ -135,6 +135,40 @@ class TestWorkbenchUIE2E(unittest.TestCase):
                     m_out = re.search(r">>> 输出目录:\s*(.+)", log_txt)
                     if m_out:
                         out_dir_to_clean = Path(m_out.group(1).strip())
+                    # A queued build reports zero even when a preview is running ahead of it.
+                    queued = {"status": "queued", "progress": 0, "ahead": 1, "previews_ahead": 1}
+                    page.route("**/api/job/waiting", lambda route: route.fulfill(json=queued))
+                    page.evaluate("async () => { state.jobId = 'waiting'; await pollJob(); clearTimeout(pollTimer); state.jobId = null; }")
+                    self.assertEqual(page.locator("#progress-pct").text_content(), "0%")
+                    self.assertIn("其中预览 1", page.locator("#progress-stage").text_content())
+
+                    # Older preview work must finish before any replacement is submitted.
+                    submitted = []
+                    cancelled = []
+
+                    def fake_draft(route):
+                        submitted.append(route.request.post_data_json)
+                        route.fulfill(json={"job_id": "slow"})
+
+                    def stop_draft(route):
+                        cancelled.append(True)
+                        route.fulfill(json={"ok": True})
+
+                    page.route("**/api/draft", fake_draft)
+                    page.route("**/api/job/slow", lambda route: route.fulfill(
+                        json={"status": "cancelled"} if cancelled else queued))
+                    page.route("**/api/job/slow/cancel", stop_draft)
+                    page.locator("#preview-btn").click()
+                    page.locator("#preview-status").filter(has_text="前方任务 1").wait_for(timeout=5000)
+                    page.evaluate("() => { changed(); preview(); changed(); preview(); }")
+                    page.locator("#preview-status").filter(has_text="等待上次预览结束 ·").wait_for(timeout=5000)
+                    self.assertEqual(len(submitted), 1)
+                    page.locator("#cancel-preview").click()
+                    page.locator("#cancel-preview").wait_for(state="hidden", timeout=5000)
+                    self.assertEqual(cancelled, [True])
+                    self.assertEqual(len(submitted), 1)
+                    page.unroute("**/api/draft")
+
                     # 5. Local comparison and profile preview work without project controls.
                     page.locator("#preview-btn").click()
                     page.locator("#after img").wait_for(timeout=15000)

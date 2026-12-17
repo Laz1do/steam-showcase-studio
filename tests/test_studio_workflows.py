@@ -239,6 +239,34 @@ class Workflows(unittest.TestCase):
             self.assertTrue(args.draft)
             self.assertEqual((args.duration, args.fps, args.max_frames), (3, 6, 18))
 
+    def test_queue_counts_active_drafts_and_skips_cancelled_jobs(self):
+        jobs = {
+            "render": {"status": "running", "draft": True},
+            "cancelled": {"status": "cancelled", "draft": True},
+            "previous": {"status": "queued", "draft": False},
+            "waiting": {"status": "queued", "progress": 0, "draft": False},
+            "later": {"status": "queued", "draft": True},
+        }
+        with patch.object(studio, "JOBS", jobs):
+            current = studio._job_snapshot("waiting")
+            self.assertEqual((current["progress"], current["ahead"], current["previews_ahead"]), (0, 2, 1))
+            self.assertNotIn("ahead", jobs["waiting"])
+            jobs["render"]["status"] = "done"
+            self.assertTrue(studio.cancel_build_job("previous"))
+            self.assertEqual(studio._job_snapshot("waiting")["ahead"], 0)
+
+    def test_expired_cancelled_draft_does_not_stop_worker(self):
+        queue = MagicMock()
+        queue.get.side_effect = ["evicted", "next", StopIteration]
+        job = {"status": "queued", "out_dir": str(self.folder), "deploy": "local", "draft": False}
+        with (patch.object(studio, "WORK", queue), patch.object(studio, "JOBS", {"next": job}),
+              patch.object(studio, "COMMANDS", {"next": ["build"]}), patch.object(studio, "_save_history"),
+              patch.object(studio, "run_build_job") as run):
+            with self.assertRaises(StopIteration):
+                studio._worker()
+            self.assertEqual(queue.task_done.call_count, 2)
+            self.assertEqual(run.call_args.args[0], "next")
+
     def test_queue_cancellation_retry_and_history(self):
         start, release = threading.Event(), threading.Event()
         studio.register_allowed_file(self.cover)
