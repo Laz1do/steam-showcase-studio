@@ -1173,6 +1173,8 @@ def _classify_error(exc: BaseException) -> Tuple[str, str]:
         return "AI_RUNTIME_UNAVAILABLE", msg
     if "[MODEL_NOT_DOWNLOADED]" in msg or "[SR_MODEL_NOT_DOWNLOADED]" in msg:
         return "MODEL_NOT_DOWNLOADED", msg
+    if "[SSL_CERT_ERROR]" in msg or "CERTIFICATE_VERIFY_FAILED" in msg:
+        return "SSL_CERT_ERROR", msg
     if isinstance(exc, FileNotFoundError):
         return "FILE_NOT_FOUND", msg
     if isinstance(exc, ValueError):
@@ -1504,6 +1506,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    try:
+        from core.media import ensure_system_ca_bundle
+
+        ensure_system_ca_bundle()
+    except Exception:
+        pass
     parser = build_parser()
     args = parser.parse_args(argv)
     want_json = bool(getattr(args, "json", False))

@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import requests
 
 from . import __version__
-from .media import requests_proxies
+from .media import refresh_system_ca_bundle, requests_proxies
 from .runtime_manager import get_bundled_edition, get_shared_root
 
 GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Laz1do/steam-showcase-studio/releases/latest"
@@ -160,15 +160,26 @@ def check_for_update(
     }
     try:
         proxies = requests_proxies(proxy)
-        resp = requests.get(
-            GITHUB_LATEST_RELEASE_API,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "User-Agent": f"steam-showcase-studio/{current_version}",
-            },
-            proxies=proxies,
-            timeout=timeout,
-        )
+        req_headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"steam-showcase-studio/{current_version}",
+        }
+        try:
+            resp = requests.get(
+                GITHUB_LATEST_RELEASE_API,
+                headers=req_headers,
+                proxies=proxies,
+                timeout=timeout,
+            )
+        except requests.exceptions.SSLError:
+            if not refresh_system_ca_bundle():
+                raise
+            resp = requests.get(
+                GITHUB_LATEST_RELEASE_API,
+                headers=req_headers,
+                proxies=proxies,
+                timeout=timeout,
+            )
         if resp.status_code == 200:
             data = resp.json()
             if not data.get("draft") and not data.get("prerelease"):
@@ -243,10 +254,17 @@ def _fetch_expected_sha256(
     proxies = requests_proxies(proxy)
     headers = {"User-Agent": f"steam-showcase-studio/{__version__}"}
     errors: List[str] = []
+    refreshed_ca = False
     for m_name, prefix in _ordered_mirrors(mirror):
         try:
             url = _mirror_url(checksums_url, prefix)
-            r = requests.get(url, headers=headers, proxies=proxies, timeout=15)
+            try:
+                r = requests.get(url, headers=headers, proxies=proxies, timeout=15)
+            except requests.exceptions.SSLError:
+                if refreshed_ca or not refresh_system_ca_bundle():
+                    raise
+                refreshed_ca = True
+                r = requests.get(url, headers=headers, proxies=proxies, timeout=15)
             r.raise_for_status()
             sums = parse_sha256sums(r.text)
             if asset_name in sums:
@@ -322,37 +340,60 @@ def download_release_update(
     proxies = requests_proxies(proxy)
     headers = {"User-Agent": f"steam-showcase-studio/{__version__}"}
     errors: List[str] = []
+    refreshed_ca = False
 
     for m_name, prefix in _ordered_mirrors(mirror):
         dl_url = _mirror_url(raw_url, prefix)
         if progress_cb:
             progress_cb(9, f"[{m_name}] 正在下载 {asset_name}…")
-        try:
-            hasher = hashlib.sha256()
-            first_bytes = b""
-            with requests.get(dl_url, headers=headers, proxies=proxies, stream=True, timeout=(10, 25)) as r:
-                r.raise_for_status()
-                total = int(r.headers.get("Content-Length") or asset.get("size_bytes") or 0)
+        dl_ok = False
+        hasher = hashlib.sha256()
+        first_bytes = b""
+        done = 0
+        for attempt in (1, 2):
+            try:
+                hasher = hashlib.sha256()
+                first_bytes = b""
                 done = 0
-                last_pct = 9
-                with open(part_path, "wb") as fh:
-                    for chunk in r.iter_content(chunk_size=262144):
-                        if not chunk:
-                            continue
-                        if len(first_bytes) < 2:
-                            first_bytes += chunk[: 2 - len(first_bytes)]
-                        fh.write(chunk)
-                        hasher.update(chunk)
-                        done += len(chunk)
-                        if total > 0 and progress_cb:
-                            cur = 9 + int(85 * min(1.0, done / total))
-                            if cur >= last_pct + 2:
-                                last_pct = cur
-                                progress_cb(
-                                    cur,
-                                    f"[{m_name}] 下载 {asset_name} {done / 1048576:.1f} / {total / 1048576:.1f} MB",
-                                )
+                with requests.get(dl_url, headers=headers, proxies=proxies, stream=True, timeout=(10, 25)) as r:
+                    r.raise_for_status()
+                    total = int(r.headers.get("Content-Length") or asset.get("size_bytes") or 0)
+                    last_pct = 9
+                    with open(part_path, "wb") as fh:
+                        for chunk in r.iter_content(chunk_size=262144):
+                            if not chunk:
+                                continue
+                            if len(first_bytes) < 2:
+                                first_bytes += chunk[: 2 - len(first_bytes)]
+                            fh.write(chunk)
+                            hasher.update(chunk)
+                            done += len(chunk)
+                            if total > 0 and progress_cb:
+                                cur = 9 + int(85 * min(1.0, done / total))
+                                if cur >= last_pct + 2:
+                                    last_pct = cur
+                                    progress_cb(
+                                        cur,
+                                        f"[{m_name}] 下载 {asset_name} {done / 1048576:.1f} / {total / 1048576:.1f} MB",
+                                    )
+                dl_ok = True
+                break
+            except requests.exceptions.SSLError as ssl_exc:
+                part_path.unlink(missing_ok=True)
+                if attempt == 1 and not refreshed_ca and refresh_system_ca_bundle():
+                    refreshed_ca = True
+                    continue
+                errors.append(f"{m_name}: {ssl_exc}")
+                break
+            except Exception as exc:
+                part_path.unlink(missing_ok=True)
+                errors.append(f"{m_name}: {exc}")
+                break
 
+        if not dl_ok:
+            continue
+
+        try:
             if first_bytes != b"MZ" or done < MIN_EXE_BYTES:
                 part_path.unlink(missing_ok=True)
                 errors.append(f"{m_name}: 返回文件不是有效的 Windows .exe（可能被镜像拦截）")

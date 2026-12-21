@@ -49,10 +49,14 @@ from core.media import (
     GIF_EXTS,
     IMAGE_EXTS,
     VIDEO_EXTS,
+    ensure_system_ca_bundle,
     find_gifsicle,
+    is_steam_cdn_host,
     probe_video_info,
+    refresh_system_ca_bundle,
     requests_proxies,
     resolve_input_source,
+    steam_cdn_fallback_urls,
 )
 from core.points_shop import search_points_shop_backgrounds
 from core.runtime_manager import (
@@ -1188,7 +1192,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             raw_url = (qs.get("url") or [""])[0].strip()
             pu = urlparse(raw_url)
             host = (pu.hostname or "").lower()
-            allowed_host = host.endswith(".steamstatic.com") or host.endswith(".akamaihd.net")
+            allowed_host = is_steam_cdn_host(host)
             if pu.scheme != "https" or not allowed_host or "/images/items/" not in (pu.path or ""):
                 self._send_json({"error": "Forbidden thumbnail URL"}, 403)
                 return
@@ -1198,13 +1202,43 @@ class StudioHandler(BaseHTTPRequestHandler):
                 try:
                     import requests  # type: ignore
 
-                    resp = requests.get(
-                        raw_url,
-                        headers={"User-Agent": "steam-showcase-studio"},
-                        proxies=requests_proxies(None),
-                        timeout=15,
-                    )
-                    resp.raise_for_status()
+                    proxies = requests_proxies(None)
+                    resp = None
+                    last_exc: Optional[BaseException] = None
+                    refreshed_ca = False
+                    for cand_url in steam_cdn_fallback_urls(raw_url):
+                        try:
+                            resp = requests.get(
+                                cand_url,
+                                headers={"User-Agent": "steam-showcase-studio"},
+                                proxies=proxies,
+                                timeout=15,
+                            )
+                            resp.raise_for_status()
+                            break
+                        except requests.exceptions.SSLError as ssl_exc:
+                            last_exc = ssl_exc
+                            if not refreshed_ca and refresh_system_ca_bundle():
+                                refreshed_ca = True
+                                try:
+                                    resp = requests.get(
+                                        cand_url,
+                                        headers={"User-Agent": "steam-showcase-studio"},
+                                        proxies=proxies,
+                                        timeout=15,
+                                    )
+                                    resp.raise_for_status()
+                                    break
+                                except Exception as retry_exc:
+                                    last_exc = retry_exc
+                                    resp = None
+                            else:
+                                resp = None
+                        except Exception as req_exc:
+                            last_exc = req_exc
+                            resp = None
+                    if resp is None:
+                        raise last_exc or RuntimeError("Thumbnail fetch failed")
                     ctype = (resp.headers.get("Content-Type") or "image/jpeg").split(";", 1)[0].strip()
                     if not ctype.startswith("image/"):
                         self._send_json({"error": "Not an image"}, 400)
@@ -1750,6 +1784,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.no_update_check or args.port == 0:
         os.environ.setdefault("STEAM_SHOWCASE_NO_UPDATE_CHECK", "1")
 
+    ensure_system_ca_bundle()
     _cleanup_old_staging()
     _restore_history()
     if DRAFTS.is_dir():

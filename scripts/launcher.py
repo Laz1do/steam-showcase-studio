@@ -31,6 +31,12 @@ def main() -> int:
         ensure_runtime_paths()
     except Exception:
         pass
+    try:
+        from core.media import ensure_system_ca_bundle
+
+        ensure_system_ca_bundle()
+    except Exception:
+        pass
 
     if len(sys.argv) >= 2 and sys.argv[1] == "--internal-cli":
         import steam_showcase

@@ -519,6 +519,131 @@ class TestSteamQrAndUpdateCheck(unittest.TestCase):
         self.assertIn("--wait-port", ps1)
         self.assertIn("Start-Process -FilePath $targetExe", ps1)
 
+    def test_windows_system_ca_bundle_and_steam_cdn_ssl_fallback(self) -> None:
+        import os
+        import ssl
+        import tempfile
+
+        import requests
+        import steam_showcase
+        from core import media
+
+        # 1. Host allowlist & CDN mirror ordering
+        self.assertTrue(media.is_steam_cdn_host("shared.st.dl.eccdnx.com"))
+        self.assertTrue(media.is_steam_cdn_host("shared.fastly.steamstatic.com"))
+        self.assertTrue(media.is_steam_cdn_host("steamcdn-a.akamaihd.net"))
+        self.assertFalse(media.is_steam_cdn_host("evil.example.com"))
+        self.assertFalse(media.is_steam_cdn_host("steamstatic.com.evil.com"))
+
+        eccdnx_url = "https://shared.st.dl.eccdnx.com/community_assets/images/items/1313140/demo.webm"
+        alts = media.steam_cdn_fallback_urls(eccdnx_url)
+        self.assertEqual(alts[0], eccdnx_url)
+        self.assertIn("https://shared.fastly.steamstatic.com/community_assets/images/items/1313140/demo.webm", alts)
+        self.assertIn("https://shared.akamai.steamstatic.com/community_assets/images/items/1313140/demo.webm", alts)
+        self.assertEqual(media.steam_cdn_fallback_urls("https://example.com/a.webm"), ["https://example.com/a.webm"])
+
+        # 2. resolve_input_source refreshes CA once on SSLError and falls back to Steam CDN mirror cleanly
+        with tempfile.TemporaryDirectory() as td:
+            cache_dir = Path(td)
+            seen_urls = []
+
+            class _FakeOkResp:
+                headers = {"Content-Type": "video/webm"}
+
+                def raise_for_status(self) -> None:
+                    return None
+
+                def iter_content(self, chunk_size: int = 131072):
+                    yield b"WEBM_FAKE_BYTES"
+
+                def close(self) -> None:
+                    return None
+
+            def fake_get(url, **kwargs):
+                seen_urls.append(url)
+                if "eccdnx.com" in url:
+                    raise requests.exceptions.SSLError("unable to get local issuer certificate")
+                return _FakeOkResp()
+
+            with (
+                mock.patch.object(requests, "get", side_effect=fake_get),
+                mock.patch.object(media, "refresh_system_ca_bundle", return_value="C:/fake/ca.pem") as m_ref,
+            ):
+                out_path = media.resolve_input_source(eccdnx_url, cache_dir=cache_dir)
+
+            self.assertTrue(out_path.is_file())
+            self.assertEqual(out_path.read_bytes(), b"WEBM_FAKE_BYTES")
+            self.assertEqual(list(cache_dir.glob("*.part")), [])
+            m_ref.assert_called_once()
+            # Original eccdnx tried twice (initial + post-CA-refresh), then succeeded on fastly fallback
+            self.assertEqual(seen_urls[0], eccdnx_url)
+            self.assertEqual(seen_urls[1], eccdnx_url)
+            self.assertIn("shared.fastly.steamstatic.com", seen_urls[2])
+
+        # 3. Persistent SSLError across all mirrors yields actionable [SSL_CERT_ERROR]
+        with tempfile.TemporaryDirectory() as td:
+            with (
+                mock.patch.object(requests, "get", side_effect=requests.exceptions.SSLError("cert verify failed")),
+                mock.patch.object(media, "refresh_system_ca_bundle", return_value=None),
+            ):
+                with self.assertRaises(RuntimeError) as ctx_ssl:
+                    media.resolve_input_source(eccdnx_url, cache_dir=Path(td))
+            self.assertIn("[SSL_CERT_ERROR]", str(ctx_ssl.exception))
+            self.assertEqual(steam_showcase._classify_error(ctx_ssl.exception)[0], "SSL_CERT_ERROR")
+
+        # 4. update_check.check_for_update retries once on SSLError after refreshing Windows CA bundle
+        calls = {"n": 0}
+
+        class _FakeGhResp:
+            status_code = 200
+
+            def json(self):
+                return {
+                    "tag_name": "v1.0.99",
+                    "name": "v1.0.99",
+                    "html_url": "https://github.com/Laz1do/steam-showcase-studio/releases/tag/v1.0.99",
+                    "draft": False,
+                    "prerelease": False,
+                    "assets": [],
+                }
+
+        def fake_gh_get(url, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise requests.exceptions.SSLError("unable to get local issuer certificate")
+            return _FakeGhResp()
+
+        with (
+            mock.patch.object(update_check.requests, "get", side_effect=fake_gh_get),
+            mock.patch.object(update_check, "refresh_system_ca_bundle", return_value="C:/fake/ca.pem") as m_gh_ref,
+        ):
+            upd = update_check.check_for_update(current_version="1.0.16", force=True)
+        self.assertTrue(upd["checked"])
+        self.assertTrue(upd["available"])
+        self.assertEqual(calls["n"], 2)
+        m_gh_ref.assert_called_once()
+
+        # 5. Live Windows merged CA bundle test (when running on win32)
+        if sys.platform == "win32":
+            prev_bundle = os.environ.get("REQUESTS_CA_BUNDLE")
+            prev_ssl = os.environ.get("SSL_CERT_FILE")
+            try:
+                bundle_path = media.ensure_system_ca_bundle(force_refresh=True)
+                self.assertIsNotNone(bundle_path)
+                self.assertTrue(Path(bundle_path).is_file())
+                ctx = ssl.create_default_context(cafile=bundle_path)
+                self.assertGreater(ctx.cert_store_stats()["x509_ca"], 50)
+                self.assertEqual(os.environ.get("REQUESTS_CA_BUNDLE"), bundle_path)
+            finally:
+                if prev_bundle is None:
+                    os.environ.pop("REQUESTS_CA_BUNDLE", None)
+                else:
+                    os.environ["REQUESTS_CA_BUNDLE"] = prev_bundle
+                if prev_ssl is None:
+                    os.environ.pop("SSL_CERT_FILE", None)
+                else:
+                    os.environ["SSL_CERT_FILE"] = prev_ssl
+
 
 if __name__ == "__main__":
     unittest.main()

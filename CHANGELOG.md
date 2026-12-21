@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.0.17] - 2026-12-21
+
+### Fixed
+
+- **修复 Windows SSL 证书校验失败 (`CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate`)**：启动时自动将 Windows 系统受信任根证书（`ROOT` / `CA`，兼容 Watt Toolkit / Steam++ / 加速器 / 本地代理与杀软证书）与 `certifi` 合并供全局 Steam 与 GitHub 请求使用；遇 `SSLError` 自动热刷新证书并重试，同时为 `shared.st.dl.eccdnx.com` 等 Steam CDN 背景下载与缩略图代理增加 `shared.fastly.steamstatic.com` / `shared.akamai.steamstatic.com` / `shared.steamstatic.com` 多节点自动回退与原子写入缓存。
+
 ## [1.0.16] - 2026-12-17
 
 ### Fixed

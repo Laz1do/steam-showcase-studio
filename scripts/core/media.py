@@ -7,13 +7,16 @@ import io
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
+import tempfile
+import threading
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import numpy as np
 from PIL import Image, ImageSequence
@@ -22,6 +25,195 @@ from PIL import Image, ImageSequence
 VIDEO_EXTS = {".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v", ".flv", ".wmv"}
 IMAGE_EXTS = {".png", ".apng", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 GIF_EXTS = {".gif"}
+
+STEAM_ASSET_CDN_HOSTS: Tuple[str, ...] = (
+    "shared.fastly.steamstatic.com",
+    "shared.akamai.steamstatic.com",
+    "shared.steamstatic.com",
+    "shared.st.dl.eccdnx.com",
+)
+STEAM_LEGACY_CDN_HOSTS: Tuple[str, ...] = (
+    "cdn.fastly.steamstatic.com",
+    "cdn.akamai.steamstatic.com",
+    "steamcdn-a.akamaihd.net",
+    "shared.fastly.steamstatic.com",
+)
+
+_CA_BUNDLE_LOCK = threading.Lock()
+_CA_BUNDLE_INITIALIZED = False
+_MANAGED_CA_BUNDLE: Optional[str] = None
+
+
+def _default_managed_ca_path() -> Path:
+    base = Path.home() / ".steam-showcase" / "cache"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        return base / "cacert_merged.pem"
+    except OSError:
+        return Path(tempfile.gettempdir()) / "steam_showcase_cacert.pem"
+
+
+def _collect_windows_system_pems() -> List[str]:
+    """Read trusted SERVER_AUTH certificates from Windows ROOT & CA stores, skipping any OpenSSL-incompatible entries."""
+    if sys.platform != "win32" or not hasattr(ssl, "enum_certificates"):
+        return []
+
+    pems: List[str] = []
+    seen_der: set[bytes] = set()
+    purpose_oid = ssl.Purpose.SERVER_AUTH.oid
+
+    for store_name in ("ROOT", "CA"):
+        try:
+            entries = ssl.enum_certificates(store_name)
+        except Exception:
+            continue
+        for cert_bytes, encoding, trust in entries:
+            if encoding != "x509_asn":
+                continue
+            if trust is not True:
+                try:
+                    if purpose_oid not in trust:
+                        continue
+                except TypeError:
+                    continue
+            if cert_bytes in seen_der:
+                continue
+            seen_der.add(cert_bytes)
+            try:
+                # Validate each cert individually just like CPython's _load_windows_store_certs
+                probe = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                probe.load_verify_locations(cadata=cert_bytes)
+                pems.append(ssl.DER_cert_to_PEM_cert(cert_bytes))
+            except Exception:
+                continue
+    return pems
+
+
+def ensure_system_ca_bundle(force_refresh: bool = False) -> Optional[str]:
+    """Merge certifi + Windows ROOT/CA stores into a verified PEM bundle and expose via REQUESTS_CA_BUNDLE.
+
+    Fixes `[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate` when users run
+    Watt Toolkit (Steam++), game accelerators, local HTTPS proxies, or antivirus HTTPS scanning on Windows,
+    while preserving strict TLS certificate verification.
+    """
+    global _CA_BUNDLE_INITIALIZED, _MANAGED_CA_BUNDLE
+
+    if not force_refresh and _CA_BUNDLE_INITIALIZED:
+        if _MANAGED_CA_BUNDLE and not Path(_MANAGED_CA_BUNDLE).is_file():
+            force_refresh = True
+        else:
+            return _MANAGED_CA_BUNDLE
+
+    with _CA_BUNDLE_LOCK:
+        if not force_refresh and _CA_BUNDLE_INITIALIZED:
+            if _MANAGED_CA_BUNDLE and not Path(_MANAGED_CA_BUNDLE).is_file():
+                force_refresh = True
+            else:
+                return _MANAGED_CA_BUNDLE
+
+        existing_env = (os.environ.get("REQUESTS_CA_BUNDLE") or "").strip()
+        if (
+            existing_env
+            and existing_env != _MANAGED_CA_BUNDLE
+            and Path(existing_env).is_file()
+        ):
+            _CA_BUNDLE_INITIALIZED = True
+            return existing_env
+
+        if sys.platform != "win32" or not hasattr(ssl, "enum_certificates"):
+            _CA_BUNDLE_INITIALIZED = True
+            return existing_env or None
+
+        try:
+            base_pem = ""
+            try:
+                import certifi  # type: ignore
+
+                certifi_path = Path(certifi.where())
+                if certifi_path.is_file():
+                    base_pem = certifi_path.read_text(encoding="utf-8", errors="ignore").strip()
+            except Exception:
+                pass
+
+            win_pems = _collect_windows_system_pems()
+            if not win_pems:
+                _CA_BUNDLE_INITIALIZED = True
+                return existing_env or None
+
+            parts: List[str] = []
+            if base_pem:
+                parts.append(base_pem)
+            parts.append("# --- Windows System Certificates (ROOT + CA) ---")
+            parts.extend(p.strip() for p in win_pems if p.strip())
+            combined = "\n\n".join(parts) + "\n"
+
+            target = _default_managed_ca_path()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                tmp_path.write_text(combined, encoding="utf-8")
+                # Verify OpenSSL accepts the merged bundle before activating it globally
+                ssl.create_default_context(cafile=str(tmp_path))
+                os.replace(tmp_path, target)
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
+
+            prev_managed = _MANAGED_CA_BUNDLE
+            _MANAGED_CA_BUNDLE = str(target)
+            os.environ["REQUESTS_CA_BUNDLE"] = _MANAGED_CA_BUNDLE
+            cur_ssl_file = (os.environ.get("SSL_CERT_FILE") or "").strip()
+            if not cur_ssl_file or cur_ssl_file == prev_managed:
+                os.environ["SSL_CERT_FILE"] = _MANAGED_CA_BUNDLE
+            _CA_BUNDLE_INITIALIZED = True
+            return _MANAGED_CA_BUNDLE
+        except Exception:
+            _CA_BUNDLE_INITIALIZED = True
+            return existing_env or None
+
+
+def refresh_system_ca_bundle() -> Optional[str]:
+    """Re-enumerate Windows certificate stores (e.g. if Watt Toolkit/proxy started mid-session)."""
+    return ensure_system_ca_bundle(force_refresh=True)
+
+
+def is_steam_cdn_host(host: str) -> bool:
+    h = (host or "").strip().lower()
+    return (
+        h.endswith(".steamstatic.com")
+        or h.endswith(".akamaihd.net")
+        or h.endswith(".eccdnx.com")
+    )
+
+
+def steam_cdn_fallback_urls(url: str) -> List[str]:
+    """Return `[url, *alternate_mirrors]` for known Steam community/background CDN assets."""
+    raw = (url or "").strip()
+    if not raw:
+        return []
+    parsed = urlparse(raw)
+    host = (parsed.hostname or "").lower()
+    path = parsed.path or ""
+    if parsed.scheme.lower() != "https" or not is_steam_cdn_host(host):
+        return [raw]
+
+    if path.startswith("/community_assets/") or (
+        "/images/items/" in path and not path.startswith("/steamcommunity/public/")
+    ):
+        mirrors = STEAM_ASSET_CDN_HOSTS
+    elif path.startswith("/steamcommunity/public/"):
+        mirrors = STEAM_LEGACY_CDN_HOSTS
+    else:
+        return [raw]
+
+    out = [raw]
+    for alt in mirrors:
+        if alt == host:
+            continue
+        alt_url = urlunparse(parsed._replace(netloc=alt))
+        if alt_url not in out:
+            out.append(alt_url)
+    return out
 
 
 def resolve_proxy(explicit_proxy: Optional[str] = None) -> Optional[str]:
@@ -57,6 +249,7 @@ def resolve_proxy(explicit_proxy: Optional[str] = None) -> Optional[str]:
 
 def requests_proxies(explicit_proxy: Optional[str] = None) -> Optional[Dict[str, str]]:
     """Build a `requests`-compatible proxies dict when a proxy is configured."""
+    ensure_system_ca_bundle()
     proxy = resolve_proxy(explicit_proxy)
     if not proxy:
         return None
@@ -164,39 +357,102 @@ def resolve_input_source(
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
         )
     }
-    resp = requests.get(
-        source,
-        headers=headers,
-        timeout=60,
-        stream=True,
-        proxies=requests_proxies(proxy),
-    )
-    resp.raise_for_status()
+    proxies = requests_proxies(proxy)
+    candidates = steam_cdn_fallback_urls(source)
+    refreshed_ca = False
+    last_err: Optional[BaseException] = None
+    saw_ssl_err = False
 
-    # Refine extension from Content-Type if URL lacked a standard suffix
-    if ext == ".bin":
-        ctype = resp.headers.get("Content-Type", "").lower()
-        if "webm" in ctype:
-            ext = ".webm"
-        elif "mp4" in ctype:
-            ext = ".mp4"
-        elif "gif" in ctype:
-            ext = ".gif"
-        elif "apng" in ctype:
-            ext = ".apng"
-        elif "png" in ctype:
-            ext = ".png"
-        elif "jpeg" in ctype or "jpg" in ctype:
-            ext = ".jpg"
-        elif "webp" in ctype:
-            ext = ".webp"
-        target = cache_dir / f"{stem}_{digest}{ext}"
+    for idx, cand_url in enumerate(candidates):
+        attempt = 0
+        while True:
+            attempt += 1
+            resp = None
+            part_path: Optional[Path] = None
+            try:
+                resp = requests.get(
+                    cand_url,
+                    headers=headers,
+                    timeout=60,
+                    stream=True,
+                    proxies=proxies,
+                )
+                resp.raise_for_status()
 
-    with open(target, "wb") as f:
-        for chunk in resp.iter_content(chunk_size=131072):
-            if chunk:
-                f.write(chunk)
-    return target
+                # Refine extension from Content-Type if URL lacked a standard suffix
+                final_ext = ext
+                if final_ext == ".bin":
+                    ctype = resp.headers.get("Content-Type", "").lower()
+                    if "webm" in ctype:
+                        final_ext = ".webm"
+                    elif "mp4" in ctype:
+                        final_ext = ".mp4"
+                    elif "gif" in ctype:
+                        final_ext = ".gif"
+                    elif "apng" in ctype:
+                        final_ext = ".apng"
+                    elif "png" in ctype:
+                        final_ext = ".png"
+                    elif "jpeg" in ctype or "jpg" in ctype:
+                        final_ext = ".jpg"
+                    elif "webp" in ctype:
+                        final_ext = ".webp"
+                final_target = cache_dir / f"{stem}_{digest}{final_ext}"
+                part_path = final_target.with_name(f"{final_target.name}.{os.getpid()}.part")
+                with open(part_path, "wb") as f:
+                    for chunk in resp.iter_content(chunk_size=131072):
+                        if chunk:
+                            f.write(chunk)
+                os.replace(part_path, final_target)
+                return final_target
+            except requests.exceptions.SSLError as ssl_exc:
+                saw_ssl_err = True
+                last_err = ssl_exc
+                if part_path is not None:
+                    part_path.unlink(missing_ok=True)
+                if not refreshed_ca and attempt == 1:
+                    refreshed_ca = True
+                    if refresh_system_ca_bundle():
+                        continue
+                if idx + 1 < len(candidates):
+                    cur_host = urlparse(cand_url).hostname or cand_url
+                    nxt_host = urlparse(candidates[idx + 1]).hostname or candidates[idx + 1]
+                    print(
+                        f"    [资源下载] 节点 {cur_host} SSL 校验失败，自动切换 Steam 备用节点 {nxt_host}…",
+                        flush=True,
+                    )
+                break
+            except requests.exceptions.RequestException as req_exc:
+                last_err = req_exc
+                if part_path is not None:
+                    part_path.unlink(missing_ok=True)
+                if idx + 1 < len(candidates):
+                    cur_host = urlparse(cand_url).hostname or cand_url
+                    nxt_host = urlparse(candidates[idx + 1]).hostname or candidates[idx + 1]
+                    print(
+                        f"    [资源下载] 节点 {cur_host} 请求异常，自动切换 Steam 备用节点 {nxt_host}…",
+                        flush=True,
+                    )
+                break
+            finally:
+                close_fn = getattr(resp, "close", None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception:
+                        pass
+
+    if saw_ssl_err and last_err is not None:
+        host = parsed.hostname or source
+        raise RuntimeError(
+            f"[SSL_CERT_ERROR] SSL 证书校验失败，无法下载资源 ({host})。"
+            "常见原因：开启了 Watt Toolkit (Steam++) / 加速器 / 代理或杀毒软件 HTTPS 扫描，或 CDN 节点证书链异常。"
+            "建议：① 临时关闭 Steam 加速器/HTTPS 代理后重试；② 用浏览器打开该背景链接另存到本地，再在工作台选择本地背景文件。"
+            f" 原始错误: {last_err}"
+        ) from last_err
+    if last_err is not None:
+        raise last_err
+    raise RuntimeError(f"无法下载输入资源: {source}")
 
 
 def parse_ffmpeg_probe_stderr(stderr: str) -> dict:
