@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.0.18] - 2026-12-23
+
+### Added
+
+- **软件内 & CLI 一键管理/删除已上传 Steam 指南（优化 Issue #1）**：新增 `list_steam_guides` / `delete_steam_guide`（直连网页版 Steam 官方接口先取消收藏再删除并二次校验，规避 Steam 客户端偶发删不掉指南的问题），新增工作台四语「管理已传指南」弹窗（支持拉取账号全部 Steam 指南、网页打开与一键彻底删除）、`GET /api/steam/guides` / `POST /api/steam/guides/delete`（CSRF 保护）以及 CLI `list-guides` / `delete-guide` 子命令。
+
+### Fixed
+
+- **黑胶展柜 1:1 真实 Steam 预览与文案优化（优化 Issue #2）**：歌名与歌手自动组合为 Steam 指南大标题，不再重复写入正文描述；播放控制栏改用全平台单色符号（`◄◄⠀❚❚⠀►►⠀⠀⠀00:00 / 03:30⠀⠀♪`）与不折叠 `U+2800` 盲文空白，消除 Windows Steam 蓝色 Emoji 方块与空格折叠；工作台实时预览与 `preview.html` 1:1 还原 Steam「收藏的指南」布局与 `white-space: normal` 真实折行效果。
+
 ## [1.0.17] - 2026-12-21
 
 ### Fixed

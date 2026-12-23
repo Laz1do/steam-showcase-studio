@@ -66,11 +66,22 @@ class TestV110Features(unittest.TestCase):
         self.assertEqual(rc, 0)
         mf = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(mf["vinyl_style"], "pulse")
-        self.assertEqual(mf["guide_title"], "Night Sakura")
+        self.assertEqual(mf["guide_title"], "Night Sakura - Lo-Fi")
         self.assertEqual(mf["guide_appid"], "753")
         self.assertEqual(mf["max_mb"], 2.0)
         self.assertTrue(mf["files"][0]["within_2mb"])
         self.assertEqual(uploader.SHOWCASE_TYPE_IDS["vinyl"], "15")
+        # Issue #2: guide description must NOT duplicate song title or artist, and uses monochrome glyphs + U+2800 spacing
+        player_txt = (out / "player.txt").read_text(encoding="utf-8")
+        self.assertNotIn("Night Sakura", player_txt)
+        self.assertNotIn("Lo-Fi", player_txt)
+        self.assertNotIn("⏮", player_txt)
+        self.assertNotIn("⏭", player_txt)
+        self.assertIn("\u2800", player_txt)
+        self.assertIn("◄◄", player_txt)
+        prev_html = (out / "preview.html").read_text(encoding="utf-8")
+        self.assertIn("Night Sakura - Lo-Fi", prev_html)
+        self.assertIn("white-space:normal", prev_html)
 
         browser = MagicMock()
         with (
@@ -88,8 +99,9 @@ class TestV110Features(unittest.TestCase):
             # Must route to real Steam Guide creator (editguide/?appid=753), NEVER edititem/767/3 Artwork!
             mock_art_up.assert_not_called()
             mock_guide_up.assert_called_once()
-            self.assertEqual(mock_guide_up.call_args.kwargs["custom_title"], "Night Sakura")
-            self.assertIn("Night Sakura", mock_guide_up.call_args.kwargs["description"])
+            self.assertEqual(mock_guide_up.call_args.kwargs["custom_title"], "Night Sakura - Lo-Fi")
+            self.assertNotIn("Night Sakura", mock_guide_up.call_args.kwargs["description"])
+            self.assertIn("◄◄", mock_guide_up.call_args.kwargs["description"])
             self.assertEqual(mock_eq.call_args.kwargs["mode"], "vinyl")
             self.assertEqual(mock_eq.call_args.kwargs["item_ids"], ["999001"])
 
@@ -641,6 +653,130 @@ class TestV110Features(unittest.TestCase):
         pf_big_g = uploader.preflight_steam_upload(out_dir=big_g, check_network=False)
         self.assertFalse(pf_big_g["ok"])
         self.assertTrue(any("2 MB" in e for e in pf_big_g["errors"]))
+
+    def test_issue1_and_issue2_vinyl_formatting_and_guide_delete_flow(self):
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        import studio
+
+        # Issue #2: title formatting & non-duplicated description
+        self.assertEqual(vinyl.format_guide_title("Maple Leaf", "JayChou"), "Maple Leaf - JayChou")
+        self.assertEqual(vinyl.format_guide_title("Maple Leaf", ""), "Maple Leaf")
+        self.assertEqual(vinyl.format_guide_title("", "JayChou"), "JayChou")
+        self.assertEqual(vinyl.format_guide_title("", ""), "♫")
+        desc = vinyl.player_text("Maple Leaf", "JayChou", "Line A\n\nLine B", "4:35")
+        self.assertNotIn("Maple Leaf", desc)
+        self.assertNotIn("JayChou", desc)
+        self.assertIn("Line A", desc)
+        self.assertIn("Line B", desc)
+        self.assertIn("00:00 / 4:35", desc)
+        self.assertNotIn("⏮", desc)
+        self.assertNotIn("⏭", desc)
+
+        # Issue #1: uploader.delete_steam_guide validation, unfavorite + delete + verify
+        with self.assertRaises(ValueError):
+            uploader.delete_steam_guide("not-a-number")
+
+        fake_page = MagicMock()
+        fake_page.url = "https://steamcommunity.com/sharedfiles/filedetails/?id=3456789012"
+        fake_page.evaluate.side_effect = [
+            {
+                "sid": "sess_abc",
+                "hasDeleteForm": True,
+                "ownerCtrl": True,
+                "formAction": "https://steamcommunity.com/sharedfiles/delete",
+                "formFields": {"sessionid": "sess_abc", "id": "3456789012", "appid": "753"},
+                "hasTitle": True,
+                "errorText": "",
+                "isFavorited": True,
+            },
+            200,
+            {"status": 200, "ok": True, "url": "https://steamcommunity.com/my/myworkshopfiles/"},
+            {"hasDel": False, "hasTitle": False, "hasErrorMsg": True},
+        ]
+        fake_ctx = MagicMock()
+        fake_ctx.pages = [fake_page]
+        with (
+            patch.object(uploader, "_ensure_playwright", return_value=MagicMock()),
+            patch.object(uploader, "_launch_persistent_edge", return_value=fake_ctx),
+        ):
+            res = uploader.delete_steam_guide("3456789012", headless=True)
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["deleted"])
+        self.assertFalse(res["already_deleted"])
+        self.assertEqual(res["delete_status"], 200)
+
+        # Issue #1: Studio API /api/steam/guides + CSRF-protected /api/steam/guides/delete + local record sync
+        job_dir = self.tmp / "steam_vinyl_hist"
+        job_dir.mkdir()
+        (job_dir / "manifest.json").write_text(
+            json.dumps({"mode": "vinyl", "guide_title": "Maple Leaf - JayChou", "guide_appid": "753", "files": [{"name": "record.gif"}]}),
+            encoding="utf-8",
+        )
+        (job_dir / "uploaded_items.json").write_text(
+            json.dumps({
+                "mode": "vinyl",
+                "items": [{"file": "record.gif", "id": "3456789012", "appid": "753", "url": "https://steamcommunity.com/sharedfiles/filedetails/?id=3456789012"}],
+            }),
+            encoding="utf-8",
+        )
+        fake_job = {
+            "id": "job123456789",
+            "name": "Maple Leaf",
+            "out_dir": str(job_dir),
+            "status": "done",
+            "manifest": json.loads((job_dir / "manifest.json").read_text(encoding="utf-8")),
+            "uploaded": json.loads((job_dir / "uploaded_items.json").read_text(encoding="utf-8")),
+        }
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), studio.StudioHandler)
+        port = server.server_address[1]
+        base = f"http://127.0.0.1:{port}"
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            with (
+                patch.dict(studio.JOBS, {"job123456789": fake_job}, clear=False),
+                patch.object(studio, "_save_history"),
+                patch.object(studio, "is_playwright_available", return_value=True),
+                patch.object(studio, "delete_steam_guide", return_value={"ok": True, "deleted": True, "id": "3456789012"}) as m_del,
+            ):
+                with urllib.request.urlopen(f"{base}/api/steam/guides", timeout=5) as r1:
+                    d1 = json.loads(r1.read().decode("utf-8"))
+                self.assertTrue(d1["ok"])
+                self.assertTrue(any(it["id"] == "3456789012" and it["title"] == "Maple Leaf - JayChou" for it in d1["items"]))
+
+                req_bad = urllib.request.Request(
+                    f"{base}/api/steam/guides/delete",
+                    data=json.dumps({"id": "3456789012"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx_403:
+                    urllib.request.urlopen(req_bad, timeout=5)
+                self.assertEqual(ctx_403.exception.code, 403)
+
+                req_ok = urllib.request.Request(
+                    f"{base}/api/steam/guides/delete",
+                    data=json.dumps({"id": "3456789012", "appid": "753"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json", "X-Studio-Token": studio.STUDIO_TOKEN},
+                )
+                with urllib.request.urlopen(req_ok, timeout=5) as r2:
+                    d2 = json.loads(r2.read().decode("utf-8"))
+                self.assertTrue(d2["deleted"])
+                m_del.assert_called_once_with(guide_id="3456789012", appid="753", headless=True)
+
+                with urllib.request.urlopen(f"{base}/api/steam/guides", timeout=5) as r3:
+                    d3 = json.loads(r3.read().decode("utf-8"))
+                self.assertFalse(any(it["id"] == "3456789012" for it in d3["items"]))
+                saved_rec = json.loads((job_dir / "uploaded_items.json").read_text(encoding="utf-8"))
+                self.assertTrue(saved_rec["items"][0]["deleted"])
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

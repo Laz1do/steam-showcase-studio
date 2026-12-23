@@ -7,7 +7,7 @@ import json
 import math
 import shutil
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
@@ -18,13 +18,31 @@ from .media import load_media
 VINYL_STYLES = ("clean", "grooves", "tonearm", "pulse")
 VINYL_MAX_BYTES = 2 * 1024 * 1024  # Steam Guide branding image hard limit (2,097,152 bytes)
 VINYL_TARGET_MB = 1.95
+VINYL_PROGRESS_BAR = "━━●━━━━━━━━━━━━━━━━━━━━━━━"
+
+
+def format_guide_title(title: Optional[str], artist: Optional[str]) -> str:
+    """Format the Steam Guide headline shown above the Favorite Guide showcase description."""
+    t = (title or "").strip()
+    a = (artist or "").strip()
+    if t and a:
+        return f"{t} - {a}"
+    return t or a or "♫"
 
 
 def player_text(title, artist, lyrics, length):
-    return "\n".join(line for line in (
-        (title or "").strip(), (artist or "").strip(), (lyrics or "").strip(), "━━●━━━━━━━━━━━━━━━━━━",
-        "⏮   Ⅱ   ⏭      00:00 / " + ((length or "").strip() or "03:30") + "     ♫",
-    ) if line)
+    """Build Steam Favorite Guide description text (lyrics + monochrome bar + controls).
+
+    Title and artist are placed in the Steam Guide title (`format_guide_title`) rather than
+    repeated inside the description, and Braille blanks (U+2800) preserve control spacing
+    under Steam's HTML whitespace folding while monochrome glyphs avoid blue emoji boxes.
+    """
+    _ = (title, artist)
+    dur = (length or "").strip() or "03:30"
+    sp = "\u2800"
+    lyric_lines = [ln.strip() for ln in (lyrics or "").splitlines() if ln.strip()]
+    controls = f"◄◄{sp}❚❚{sp}►►{sp * 3}00:00 / {dur}{sp * 2}♪"
+    return "\n".join([*lyric_lines, VINYL_PROGRESS_BAR, controls])
 
 
 def _extract_accent_rgb(im: Image.Image) -> Tuple[int, int, int]:
@@ -237,20 +255,36 @@ def cmd_vinyl(args):
 
     within_2mb = res.size_bytes <= VINYL_MAX_BYTES
     text = player_text(args.title, args.artist, args.lyrics, args.length)
-    guide_title = (args.title or "").strip() or (args.artist or "").strip() or "♫"
+    guide_title = format_guide_title(args.title, args.artist)
     (out / "player.txt").write_text(text, encoding="utf-8")
     (out / "preview.html").write_text(
-        '<!doctype html><meta charset="utf-8"><title>Vinyl</title><style>'
-        'body{margin:10vh auto;background:#16212e;color:#ddd;max-width:680px;font:16px system-ui}'
-        'article{display:flex;gap:22px;background:#111a24;padding:18px;align-items:center}'
-        'pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;min-width:0}</style>'
-        '<article><img width="164" src="record.gif" alt="Vinyl"><pre>' + html.escape(text) + '</pre></article>',
+        '<!doctype html><meta charset="utf-8"><title>Vinyl Showcase Preview</title><style>'
+        'body{margin:8vh auto;background:#16202d;color:#c6d4df;max-width:652px;font:13px/1.55 Arial,"Motiva Sans",system-ui,sans-serif;padding:0 16px}'
+        '.hdr{background:rgba(255,255,255,.06);padding:8px 12px;font-size:15px;color:#fff;border-radius:4px 4px 0 0}'
+        'article{display:flex;gap:14px;background:rgba(0,0,0,.35);padding:14px;align-items:flex-start;border-radius:0 0 4px 4px}'
+        '.disc{width:160px;height:160px;flex:none;background:rgba(0,0,0,.32);display:block;object-fit:contain}'
+        '.col{flex:1;min-width:0;max-width:430px}'
+        '.title{font-size:24px;font-weight:300;color:#fff;line-height:1.22;overflow:hidden;text-overflow:ellipsis}'
+        '.author{color:#8f98a0;font-size:12px;margin:2px 0 8px}'
+        '.meta{display:flex;justify-content:space-between;align-items:center;color:#8f98a0;font-size:12px;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.06)}'
+        '.desc{white-space:normal;overflow-wrap:anywhere;color:#acb2b8;font-size:13px;line-height:1.65}'
+        '</style>'
+        '<div class="hdr">收藏的指南 / Favorite Guide</div>'
+        '<article><img class="disc" src="record.gif" alt="Vinyl">'
+        '<div class="col">'
+        '<div class="title">' + html.escape(guide_title) + '</div>'
+        '<div class="author">创建者 - Steam</div>'
+        '<div class="meta"><span>Steam</span><span>☆☆☆☆☆ 0 个评分</span></div>'
+        '<div class="desc">' + html.escape(text) + '</div>'
+        '</div></article>',
         encoding="utf-8")
     manifest = {
         "mode": "vinyl",
         "style": "full",
         "vinyl_style": style,
         "guide_title": guide_title,
+        "song_title": (args.title or "").strip(),
+        "artist": (args.artist or "").strip(),
         "guide_appid": "753",
         "max_mb": 2.0,
         "player": text,

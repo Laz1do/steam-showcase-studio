@@ -1858,3 +1858,237 @@ def preflight_steam_upload(
         "warnings": warnings,
         "errors": errors,
     }
+
+
+def list_steam_guides(
+    profile_dir: Optional[Path] = None,
+    appid: str = STEAM_GUIDE_APP_ID,
+    proxy: Optional[str] = None,
+    headless: bool = True,
+    limit: int = 30,
+) -> List[Dict[str, str]]:
+    """List the signed-in user's published Steam Guides via Web Steam (`myworkshopfiles/?section=guides`)."""
+    sync_playwright = _ensure_playwright()
+    prof = resolve_profile_dir(profile_dir)
+    clean_app = re.sub(r"[^0-9]", "", str(appid or ""))
+    target_url = (
+        f"https://steamcommunity.com/my/myworkshopfiles/?section=guides&appid={clean_app}"
+        if clean_app
+        else "https://steamcommunity.com/my/myworkshopfiles/?section=guides"
+    )
+
+    with sync_playwright() as p:
+        context = _launch_persistent_edge(p, prof, headless=headless, proxy=proxy)
+        try:
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(target_url, wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(1500)
+            if "login" in page.url.lower():
+                raise RuntimeError("尚未登录 Steam，无法获取指南列表（请先扫码登录 Steam）。")
+
+            raw = page.evaluate(
+                r"""(defaultAppId) => {
+                    const out = [];
+                    const seen = new Set();
+                    const cards = Array.from(document.querySelectorAll('.workshopItem, .workshopItemPreviewHolder'));
+                    const pushItem = (id, title, thumb, href, appid) => {
+                        if (!id || seen.has(id)) return;
+                        seen.add(id);
+                        out.push({
+                            id: String(id),
+                            title: String(title || '').trim() || ('Guide #' + id),
+                            thumb_url: String(thumb || '').trim(),
+                            url: href || ('https://steamcommunity.com/sharedfiles/filedetails/?id=' + id),
+                            appid: String(appid || defaultAppId || '753'),
+                        });
+                    };
+                    for (const card of cards) {
+                        const a = card.querySelector('a[href*="filedetails/?id="]') || card.closest('a[href*="filedetails/?id="]');
+                        const href = a ? (a.href || a.getAttribute('href') || '') : '';
+                        const m = href.match(/[?&]id=(\d+)/);
+                        const id = m ? m[1] : (card.getAttribute('data-publishedfileid') || '');
+                        const titleEl = card.querySelector('.workshopItemTitle, .guideTitle, .title');
+                        const imgEl = card.querySelector('img.workshopItemPreviewImage, img');
+                        const appAttr = card.getAttribute('data-appid') || defaultAppId;
+                        pushItem(id, titleEl ? titleEl.textContent : '', imgEl ? (imgEl.currentSrc || imgEl.src) : '', href, appAttr);
+                    }
+                    if (!out.length) {
+                        for (const a of Array.from(document.querySelectorAll('a[href*="sharedfiles/filedetails/?id="]'))) {
+                            const href = a.href || a.getAttribute('href') || '';
+                            const m = href.match(/[?&]id=(\d+)/);
+                            if (!m) continue;
+                            const img = a.querySelector('img');
+                            pushItem(m[1], a.textContent || a.title || '', img ? (img.currentSrc || img.src) : '', href, defaultAppId);
+                        }
+                    }
+                    return out;
+                }""",
+                clean_app or STEAM_GUIDE_APP_ID,
+            )
+            items = [item for item in (raw or []) if isinstance(item, dict) and item.get("id")]
+            return items[: max(1, int(limit or 30))]
+        finally:
+            context.close()
+
+
+def delete_steam_guide(
+    guide_id: str,
+    profile_dir: Optional[Path] = None,
+    appid: str = STEAM_GUIDE_APP_ID,
+    proxy: Optional[str] = None,
+    headless: bool = True,
+) -> Dict[str, Any]:
+    """Delete a published Steam Guide via official Web Steam endpoints (unfavorite + DeleteItemForm/delete).
+
+    Solves Steam Desktop Client occasionally ignoring guide deletion clicks by executing the same
+    authenticated POST flow as Web Steam and verifying removal afterwards.
+    """
+    gid = str(guide_id or "").strip()
+    if not re.fullmatch(r"\d{5,20}", gid):
+        raise ValueError(f"无效的 Steam 指南 ID: {guide_id}")
+    clean_app = re.sub(r"[^0-9]", "", str(appid or "")) or STEAM_GUIDE_APP_ID
+    details_url = f"https://steamcommunity.com/sharedfiles/filedetails/?id={gid}"
+
+    sync_playwright = _ensure_playwright()
+    prof = resolve_profile_dir(profile_dir)
+
+    with sync_playwright() as p:
+        context = _launch_persistent_edge(p, prof, headless=headless, proxy=proxy)
+        try:
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(details_url, wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(1200)
+            if "login" in page.url.lower():
+                raise RuntimeError("尚未登录 Steam，无法删除指南（请先扫码登录 Steam）。")
+
+            state_info = page.evaluate(
+                """() => {
+                    const sid = window.g_sessionID || document.querySelector('input[name="sessionid"]')?.value || '';
+                    const delForm = document.getElementById('DeleteItemForm')
+                        || document.querySelector('form[action*="/sharedfiles/delete"]');
+                    const msgEl = document.getElementById('message');
+                    const titleEl = document.querySelector('.workshopItemTitle');
+                    const favBtn = document.getElementById('FavoriteItemBtn');
+                    const ownerCtrl = Boolean(
+                        delForm
+                        || document.querySelector('a[href*="DeleteItem"], a[onclick*="DeleteItem"], #ManageGuideForm')
+                    );
+                    let formAction = '';
+                    let formFields = {};
+                    if (delForm) {
+                        formAction = delForm.action || 'https://steamcommunity.com/sharedfiles/delete';
+                        for (const [k, v] of new FormData(delForm).entries()) {
+                            formFields[k] = String(v);
+                        }
+                    }
+                    return {
+                        sid: String(sid || ''),
+                        hasDeleteForm: Boolean(delForm),
+                        ownerCtrl,
+                        formAction,
+                        formFields,
+                        hasTitle: Boolean(titleEl && titleEl.textContent.trim()),
+                        errorText: msgEl ? msgEl.innerText.trim() : '',
+                        isFavorited: Boolean(favBtn && favBtn.classList.contains('toggled')),
+                    };
+                }"""
+            )
+
+            if not state_info.get("hasTitle") and not state_info.get("hasDeleteForm") and state_info.get("errorText"):
+                return {
+                    "ok": True,
+                    "deleted": True,
+                    "already_deleted": True,
+                    "id": gid,
+                    "appid": clean_app,
+                    "url": details_url,
+                }
+
+            sid = str(state_info.get("sid") or "")
+            if not sid:
+                raise RuntimeError("Steam 登录态已过期（未获取到 sessionid），请重新扫码登录后再删除。")
+            if not state_info.get("ownerCtrl"):
+                raise RuntimeError("当前 Steam 账号不是该指南的作者或页面未加载删除控件，无法自动删除（可在网页版 Steam 手动确认）。")
+
+            # 1. Best-effort unfavorite first so deleted vinyl guides don't linger in Favorite Guides
+            unfav_status = None
+            try:
+                unfav_res = page.evaluate(
+                    """async ({ gid, appid, sid }) => {
+                        try {
+                            const body = new URLSearchParams({ id: gid, appid: appid, sessionid: sid });
+                            const r = await fetch('https://steamcommunity.com/sharedfiles/unfavorite', {
+                                method: 'POST',
+                                credentials: 'include',
+                                headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                                body: body.toString(),
+                            });
+                            return r.status;
+                        } catch (e) {
+                            return String(e);
+                        }
+                    }""",
+                    {"gid": gid, "appid": clean_app, "sid": sid},
+                )
+                unfav_status = unfav_res
+            except Exception:
+                pass
+
+            # 2. Submit official Web Steam delete request (#DeleteItemForm or /sharedfiles/delete)
+            del_fields = dict(state_info.get("formFields") or {})
+            del_fields.setdefault("sessionid", sid)
+            del_fields.setdefault("id", gid)
+            del_fields.setdefault("appid", clean_app)
+            del_action = str(state_info.get("formAction") or "https://steamcommunity.com/sharedfiles/delete")
+
+            del_res = page.evaluate(
+                """async ({ action, fields }) => {
+                    const body = new URLSearchParams(fields);
+                    const r = await fetch(action, {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                        body: body.toString(),
+                    });
+                    return { status: r.status, ok: r.ok, url: r.url };
+                }""",
+                {"action": del_action, "fields": del_fields},
+            )
+            page.wait_for_timeout(1200)
+
+            # 3. Verify deletion by revisiting filedetails page
+            page.goto(details_url, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1000)
+            still_alive = page.evaluate(
+                """() => {
+                    const hasDel = Boolean(
+                        document.getElementById('DeleteItemForm')
+                        || document.querySelector('form[action*="/sharedfiles/delete"]')
+                    );
+                    const titleEl = document.querySelector('.workshopItemTitle');
+                    const msgEl = document.getElementById('message');
+                    return {
+                        hasDel,
+                        hasTitle: Boolean(titleEl && titleEl.textContent.trim()),
+                        hasErrorMsg: Boolean(msgEl && msgEl.innerText.trim()),
+                    };
+                }"""
+            )
+            if still_alive.get("hasDel") or (still_alive.get("hasTitle") and not still_alive.get("hasErrorMsg")):
+                raise RuntimeError(
+                    f"Steam 服务端未确认删除指南 #{gid}（HTTP {del_res.get('status')}），"
+                    f"请直接打开网页版 Steam 手动删除: {details_url}"
+                )
+
+            return {
+                "ok": True,
+                "deleted": True,
+                "already_deleted": False,
+                "id": gid,
+                "appid": clean_app,
+                "url": details_url,
+                "unfavorite_status": unfav_status,
+                "delete_status": del_res.get("status"),
+            }
+        finally:
+            context.close()

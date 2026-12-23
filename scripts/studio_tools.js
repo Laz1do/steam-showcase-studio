@@ -14,7 +14,24 @@ const labels = {
   artist:['歌手','Artist','歌手','Исполнитель'],
   lyrics:['歌词或介绍','Lyrics or description','歌詞・説明','Описание'],
   copyPlayer:['复制播放器文案','Copy player text','テキストをコピー','Скопировать текст'],
-  vinylHint:['支持一键自动上传指南、收藏并装配至「收藏的指南」，也支持本地导出 record.gif 与 player.txt。','Supports one-click Favorite Guide upload & auto-equip, or local record.gif + player.txt export.','ワンクリックでお気に入りガイドへ自動アップロード＆配置、またはローカル保存に対応。','Автозагрузка в «Избранное руководство» или локальный экспорт record.gif и player.txt.'],
+  vinylHint:['歌名与歌手将作为 Steam 指南大标题展示，不会重复写入正文；Steam 主页「收藏的指南」会自动折叠描述中的普通换行，上方预览已按 Steam 真实效果 1:1 还原。','Title & artist become the Steam Guide headline (not repeated in description). Preview matches Steam Favorite Guide whitespace folding 1:1.','曲名とアーティストはガイド見出しに表示され本文には重複しません。上のプレビューは Steam の実表示を 1:1 再現します。','Название и исполнитель идут в заголовок руководства (без дублирования в описании). Превью 1:1 соответствует отображению в Steam.'],
+  vinyl_sg_header:['收藏的指南','Favorite Guide','お気に入りガイド','Избранное руководство'],
+  vinyl_sg_preview_tag:['Steam 主页 1:1 预览','1:1 Steam Profile Preview','Steam 実表示 1:1 プレビュー','1:1 превью профиля Steam'],
+  vinyl_sg_creator:['创建者','Created by','作成者','Автор'],
+  vinyl_sg_ratings:['☆☆☆☆☆ 0 个评分','☆☆☆☆☆ 0 ratings','☆☆☆☆☆ 0 件の評価','☆☆☆☆☆ 0 оценок'],
+  manageGuides:['管理已传指南','Manage Guides','ガイド管理','Управление'],
+  guides_title:['管理已上传的 Steam 指南','Manage Uploaded Steam Guides','アップロード済みガイド管理','Управление руководствами Steam'],
+  guides_hint:['直接通过网页版 Steam 官方接口删除冗余的黑胶 / 指南并自动取消收藏（解决 Steam 客户端偶发无法删除的问题）','Deletes redundant vinyl/showcase guides via Web Steam & auto-unfavorites (avoids Steam Client delete bugs).','Web 版 Steam 公式 API で不要なガイドを削除しお気に入りも解除します（クライアント側の削除不具合を回避）。','Удаляет лишние руководства напрямую через веб-Steam и снимает избранное (обходит баг клиента Steam).'],
+  guides_sync:['从 Steam 拉取全部','Sync from Steam','Steam から全件取得','Загрузить из Steam'],
+  guides_open_web:['网页版指南列表 ↗','Open Web Steam ↗','Web 版一覧を開く ↗','Открыть в веб-Steam ↗'],
+  guides_loading:['正在读取指南列表…','Loading guides…','読み込み中…','Загрузка списка…'],
+  guides_empty:['暂无记录（可点「从 Steam 拉取全部」同步账号内已上传指南）','No local records yet. Click Sync from Steam to load all guides.','履歴なし（「Steam から全件取得」で同期できます）','Нет локальных записей. Нажмите «Загрузить из Steam».'],
+  guides_open_item:['网页打开 ↗','Open ↗','開く ↗','Открыть ↗'],
+  guides_delete:['删除','Delete','削除','Удалить'],
+  guides_deleting:['删除中…','Deleting…','削除中…','Удаление…'],
+  guides_deleted:['指南已彻底删除 ✓','Guide deleted ✓','ガイドを削除しました ✓','Руководство удалено ✓'],
+  guides_confirm:['确定要从 Steam 永久删除指南「{title}」(#{id}) 并取消收藏吗？此操作不可撤销。','Permanently delete Steam Guide "{title}" (#{id}) and unfavorite it? This cannot be undone.','Steam ガイド「{title}」(#{id}) を完全削除してお気に入り解除しますか？元に戻せません。','Навсегда удалить руководство Steam «{title}» (#{id}) и убрать из избранного? Это необратимо.'],
+  guides_count:['共 {n} 条指南','{n} guides','全 {n} 件','Всего: {n}'],
   vstyle_clean:['纯净全图','Full cover','フルカバー','Чистый'],
   vstyle_grooves:['黑胶纹路','LP grooves','レコード溝','Бороздки'],
   vstyle_tonearm:['唱针黑胶','Tonearm LP','トーンアーム','Тонарм'],
@@ -214,6 +231,21 @@ function updateGradeUI() {
   const discArt = byId('disc')?.firstElementChild;
   if (discArt) discArt.style.filter = flt;
 }
+const VINYL_PROGRESS_BAR = '━━●━━━━━━━━━━━━━━━━━━━━━━━';
+function formatVinylGuideTitle(title, artist) {
+  const t = (title || '').trim();
+  const a = (artist || '').trim();
+  if (t && a) return `${t} - ${a}`;
+  return t || a || '♫';
+}
+function formatVinylDescription(lyrics, length) {
+  const dur = (length || '').trim() || '03:30';
+  const sp = '\u2800';
+  const lines = String(lyrics || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  lines.push(VINYL_PROGRESS_BAR);
+  lines.push(`◄◄${sp}❚❚${sp}►►${sp.repeat(3)}00:00 / ${dur}${sp.repeat(2)}♪`);
+  return lines.join('\n');
+}
 function updateRecord() {
   if(state.mode !== 'vinyl') {
     byId('disc').querySelector('video')?.pause();
@@ -236,8 +268,129 @@ function updateRecord() {
     art.style.animationDirection = v.reverse ? 'reverse' : 'normal';
     art.style.filter = liveGradeFilter();
   }
-  byId('player').textContent = [v.title,v.artist,v.lyrics,'━━●━━━━━━━━━━━━━━━━━━',
-    '⏮   Ⅱ   ⏭      00:00 / '+(v.length || '03:30')+'     ♫'].filter(Boolean).join('\n');
+  const titleEl = byId('player-title');
+  const authorEl = byId('player-author');
+  const descEl = byId('player-desc');
+  const guideTitle = formatVinylGuideTitle(v.title, v.artist);
+  const descText = formatVinylDescription(v.lyrics, v.length);
+  const nick = (state.steam && (state.steam.persona_name || state.steam.account_name)) || 'Steam';
+  if (titleEl) titleEl.textContent = guideTitle;
+  if (authorEl) authorEl.textContent = `${t('vinyl_sg_creator')} - ${nick}`;
+  if (descEl) descEl.textContent = descText;
+}
+
+async function openGuidesModal() {
+  openModal('guides-scrim');
+  await loadSteamGuides(false);
+}
+
+async function loadSteamGuides(remote = false) {
+  const statusEl = byId('guides-status');
+  const listEl = byId('guides-list');
+  const syncBtn = byId('btn-guides-sync');
+  if (statusEl) statusEl.textContent = t('guides_loading');
+  if (syncBtn) syncBtn.disabled = true;
+  try {
+    const res = await fetch('/api/steam/guides' + (remote ? '?remote=1' : ''));
+    const data = await res.json();
+    const items = Array.isArray(data.items) ? data.items : [];
+    renderSteamGuides(items);
+    if (!res.ok && data.error) {
+      if (statusEl) statusEl.textContent = data.error;
+      showToast(data.error);
+    } else if (statusEl) {
+      statusEl.textContent = items.length ? t('guides_count').replace('{n}', String(items.length)) : '';
+    }
+  } catch (e) {
+    if (statusEl) statusEl.textContent = e.message;
+    if (listEl && !listEl.children.length) listEl.textContent = t('guides_empty');
+  } finally {
+    if (syncBtn) syncBtn.disabled = false;
+  }
+}
+
+function renderSteamGuides(items) {
+  const listEl = byId('guides-list');
+  if (!listEl) return;
+  listEl.textContent = '';
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'block-hint';
+    empty.style.padding = '16px 4px';
+    empty.textContent = t('guides_empty');
+    listEl.appendChild(empty);
+    return;
+  }
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'guide-item';
+
+    if (item.thumb_url && item.thumb_url.startsWith('/api/')) {
+      const img = document.createElement('img');
+      img.className = 'guide-thumb';
+      img.src = item.thumb_url;
+      img.alt = '';
+      row.appendChild(img);
+    } else {
+      const ph = document.createElement('div');
+      ph.className = 'guide-thumb';
+      ph.textContent = item.mode === 'vinyl' ? '♫' : '▤';
+      row.appendChild(ph);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'guide-meta';
+    const ttl = document.createElement('div');
+    ttl.className = 'guide-title';
+    ttl.textContent = item.title || ('Guide #' + item.id);
+    const sub = document.createElement('div');
+    sub.className = 'guide-sub';
+    sub.textContent = `#${item.id} · ${item.mode === 'vinyl' ? t('mode_vinyl') : 'Steam Guide'}`;
+    meta.append(ttl, sub);
+    row.appendChild(meta);
+
+    const acts = document.createElement('div');
+    acts.className = 'guide-actions';
+    const openLink = document.createElement('a');
+    openLink.className = 'btn btn-ghost btn-compact';
+    openLink.href = item.url || ('https://steamcommunity.com/sharedfiles/filedetails/?id=' + item.id);
+    openLink.target = '_blank';
+    openLink.rel = 'noopener noreferrer';
+    openLink.textContent = t('guides_open_item');
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-compact btn-danger-ghost';
+    delBtn.textContent = t('guides_delete');
+    delBtn.onclick = () => deleteSteamGuideItem(item, row, delBtn);
+
+    acts.append(openLink, delBtn);
+    row.appendChild(acts);
+    listEl.appendChild(row);
+  }
+}
+
+async function deleteSteamGuideItem(item, rowEl, btnEl) {
+  const msg = t('guides_confirm')
+    .replace('{title}', item.title || ('Guide #' + item.id))
+    .replace('{id}', String(item.id));
+  if (!window.confirm(msg)) return;
+  btnEl.disabled = true;
+  btnEl.textContent = t('guides_deleting');
+  try {
+    await studioRequest('/api/steam/guides/delete', { id: String(item.id), appid: String(item.appid || '753') });
+    rowEl.remove();
+    const listEl = byId('guides-list');
+    const remain = listEl ? listEl.querySelectorAll('.guide-item').length : 0;
+    const statusEl = byId('guides-status');
+    if (statusEl) statusEl.textContent = remain ? t('guides_count').replace('{n}', String(remain)) : '';
+    if (!remain) renderSteamGuides([]);
+    showToast(t('guides_deleted'));
+  } catch (e) {
+    btnEl.disabled = false;
+    btnEl.textContent = t('guides_delete');
+    showToast(e.message);
+  }
 }
 
 function jobStatusText(job) {
@@ -1076,7 +1229,9 @@ async function initTools() {
     e.target.value='';
     await batchLocal(files);
   };
-  action('copy-player',()=>copyText(byId('player').textContent));
+  action('copy-player',()=>{ const v = vinylPayload(); return copyText(formatVinylDescription(v.lyrics, v.length)); });
+  action('btn-manage-guides',openGuidesModal);
+  action('btn-guides-sync',()=>loadSteamGuides(true));
   action('preview-btn',preview);
   action('cancel-preview',async()=>{
     const id=previewJob;

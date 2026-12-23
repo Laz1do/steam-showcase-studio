@@ -79,8 +79,10 @@ from core.update_check import (
 from core.upscaler import is_sr_model_available
 from core.uploader import (
     check_steam_session,
+    delete_steam_guide,
     fetch_current_profile_background,
     inject_steam_cookies_into_profile,
+    list_steam_guides,
     list_steam_showcase_slots,
     login_steam_account,
     logout_steam_account,
@@ -778,6 +780,80 @@ def _restore_history():
             JOBS[job["id"]] = job
 
 
+def _collect_local_uploaded_guides() -> list:
+    """Return locally recorded Steam Guides (vinyl / guide uploads) newest-first, excluding deleted items."""
+    out = []
+    seen = set()
+    for job in reversed(list(JOBS.copy().values())):
+        if job.get("draft"):
+            continue
+        mf = job.get("manifest") or {}
+        mode = str(mf.get("mode") or "")
+        for rec_key in ("uploaded", "partial"):
+            rec = job.get(rec_key)
+            if not isinstance(rec, dict):
+                continue
+            rec_mode = str(rec.get("mode") or mode)
+            if rec_mode not in ("vinyl", "guide"):
+                continue
+            for item in rec.get("items") or []:
+                if not isinstance(item, dict) or item.get("deleted"):
+                    continue
+                gid = str(item.get("id") or "").strip()
+                if not re.fullmatch(r"\d{5,20}", gid) or gid in seen:
+                    continue
+                seen.add(gid)
+                title = str(mf.get("guide_title") or job.get("name") or f"Guide #{gid}").strip()
+                fname = str(item.get("file") or "").strip()
+                thumb = f"/api/job/{job['id']}/file/{fname}" if (job.get("id") and fname) else ""
+                out.append({
+                    "id": gid,
+                    "title": title,
+                    "mode": rec_mode,
+                    "appid": str(item.get("appid") or mf.get("guide_appid") or "753"),
+                    "url": str(item.get("url") or f"https://steamcommunity.com/sharedfiles/filedetails/?id={gid}"),
+                    "thumb_url": thumb,
+                    "source": "local",
+                })
+    return out
+
+
+def _mark_local_guide_deleted(guide_id: str) -> None:
+    """Mark a deleted guide ID in JOBS and on-disk upload records so it stays removed locally."""
+    gid = str(guide_id or "").strip()
+    if not gid:
+        return
+    changed_any = False
+    for job in list(JOBS.copy().values()):
+        out_dir_raw = job.get("out_dir")
+        if not out_dir_raw:
+            continue
+        folder = Path(out_dir_raw)
+        for rec_key, fname in (("uploaded", "uploaded_items.json"), ("partial", "upload_pending.json")):
+            rec = job.get(rec_key)
+            if not isinstance(rec, dict):
+                continue
+            items = rec.get("items")
+            if not isinstance(items, list):
+                continue
+            touched = False
+            for item in items:
+                if isinstance(item, dict) and str(item.get("id") or "").strip() == gid:
+                    item["deleted"] = True
+                    touched = True
+            if touched:
+                changed_any = True
+                rec_path = folder / fname
+                if rec_path.is_file():
+                    with contextlib.suppress(OSError):
+                        tmp = rec_path.with_suffix(".tmp")
+                        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+                        tmp.replace(rec_path)
+    if changed_any:
+        with contextlib.suppress(OSError):
+            _save_history()
+
+
 def _job_snapshot(jid):
     """Include live FIFO counts without exposing other jobs' files or logs."""
     with QUEUE_LOCK:
@@ -1264,6 +1340,51 @@ class StudioHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
+        if parsed.path == "/api/steam/guides":
+            qs = parse_qs(parsed.query)
+            remote = (qs.get("remote") or ["0"])[0] in ("1", "true", "yes")
+            appid = re.sub(r"[^0-9]", "", (qs.get("appid") or ["753"])[0]) or "753"
+            local_items = _collect_local_uploaded_guides()
+            if not remote:
+                self._send_json({"ok": True, "items": local_items, "remote_loaded": False})
+                return
+            if not is_playwright_available():
+                self._send_json({
+                    "ok": False,
+                    "items": local_items,
+                    "remote_loaded": False,
+                    "error": "未安装自动上传浏览器驱动（Playwright），无法拉取远端 Steam 指南列表。",
+                }, 400)
+                return
+            try:
+                remote_items = list_steam_guides(appid=appid, headless=True, limit=30)
+                local_by_id = {it["id"]: it for it in local_items}
+                merged = []
+                seen_ids = set()
+                for rit in remote_items:
+                    gid = str(rit.get("id") or "").strip()
+                    if not gid or gid in seen_ids:
+                        continue
+                    seen_ids.add(gid)
+                    loc = local_by_id.get(gid) or {}
+                    merged.append({
+                        "id": gid,
+                        "title": str(rit.get("title") or loc.get("title") or f"Guide #{gid}"),
+                        "mode": str(loc.get("mode") or "guide"),
+                        "appid": str(rit.get("appid") or appid),
+                        "url": str(rit.get("url") or f"https://steamcommunity.com/sharedfiles/filedetails/?id={gid}"),
+                        "thumb_url": str(loc.get("thumb_url") or rit.get("thumb_url") or ""),
+                        "source": "steam",
+                    })
+                for lit in local_items:
+                    if lit["id"] not in seen_ids:
+                        seen_ids.add(lit["id"])
+                        merged.append(lit)
+                self._send_json({"ok": True, "items": merged, "remote_loaded": True})
+            except Exception as exc:
+                self._send_json({"ok": False, "items": local_items, "remote_loaded": False, "error": str(exc)}, 502)
+            return
+
         if parsed.path == "/api/steam/bg-preview":
             qs = parse_qs(parsed.query)
             custom_url = (qs.get("url") or [""])[0].strip()
@@ -1631,6 +1752,31 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return
             self._send_json(applied)
             _schedule_self_exit(0.35)
+            return
+
+        if parsed.path == "/api/steam/guides/delete":
+            if _has_running_job():
+                self._send_json({"error": "当前有展柜任务正在执行，请等待完成后再删除 Steam 指南"}, 409)
+                return
+            if not is_playwright_available():
+                self._send_json({"error": "未安装 Playwright 浏览器驱动，请先在右上角「组件」中下载或直接在网页版 Steam 删除"}, 400)
+                return
+            try:
+                data = json.loads(body.decode("utf-8")) if body else {}
+            except Exception:
+                self._send_json({"error": "无效的 JSON 请求体"}, 400)
+                return
+            gid = str(data.get("id") or "").strip()
+            appid = re.sub(r"[^0-9]", "", str(data.get("appid") or "753")) or "753"
+            if not re.fullmatch(r"\d{5,20}", gid):
+                self._send_json({"error": f"无效的 Steam 指南 ID: {gid}"}, 400)
+                return
+            try:
+                res = delete_steam_guide(guide_id=gid, appid=appid, headless=True)
+                _mark_local_guide_deleted(gid)
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 502)
             return
 
         if parsed.path == "/api/steam/qr/start":

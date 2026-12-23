@@ -1347,11 +1347,36 @@
   #compare.profile #before-box {display:none}
   #compare.profile #after-box {background:rgba(12,19,29,.7);max-width:485px;margin:auto;padding:12px;text-align:left}
   #compare.profile img {height:auto;max-height:400px;width:auto;max-width:100%}
-  .record-card {background:linear-gradient(125deg,#202935,#141b24);color:white;border-radius:14px;
-    display:flex;align-items:center;gap:22px;padding:18px;flex-wrap:wrap}
-  #player {white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.8 system-ui;flex:1;min-width:145px}
-  #disc {position:relative;flex:none;width:170px;height:170px;border-radius:50%;overflow:hidden;
+  .record-card {background:linear-gradient(145deg,#1b2838,#121a24);color:#c6d4df;border-radius:12px;
+    padding:12px 14px;border:1px solid rgba(255,255,255,.08)}
+  .vinyl-sg-hdr {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;
+    color:#e4eef8;padding-bottom:8px;margin-bottom:10px;border-bottom:1px solid rgba(255,255,255,.08)}
+  .vinyl-sg-badge {font-size:11px;color:#8f98a0;background:rgba(255,255,255,.06);padding:2px 8px;border-radius:999px}
+  .vinyl-sg-body {display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap}
+  #player {flex:1;min-width:210px;max-width:430px;font:13px/1.55 Arial,"Motiva Sans",system-ui,sans-serif;color:#c6d4df}
+  .vinyl-sg-title {font-size:21px;font-weight:300;color:#fff;line-height:1.25;overflow-wrap:anywhere}
+  .vinyl-sg-author {font-size:12px;color:#8f98a0;margin:2px 0 7px}
+  .vinyl-sg-meta {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;
+    color:#8f98a0;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.07)}
+  .vinyl-sg-app {display:inline-flex;align-items:center;gap:6px;color:#c6d4df}
+  .vinyl-sg-app-dot {width:18px;height:18px;border-radius:4px;background:#2a475e;color:#fff;
+    display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700}
+  .vinyl-sg-desc {white-space:normal;overflow-wrap:anywhere;color:#acb2b8;font-size:13px;line-height:1.62}
+  #disc {position:relative;flex:none;width:160px;height:160px;border-radius:50%;overflow:hidden;
     background:#17181b;box-shadow:0 6px 10px #0006;transition:box-shadow .25s ease}
+  .guides-modal {max-width:640px;width:94vw}
+  .guides-toolbar {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:10px 0 8px}
+  .guides-list {display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;margin-top:6px}
+  .guide-item {display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;
+    border:1px solid var(--border);background:var(--surface)}
+  .guide-thumb {width:46px;height:46px;border-radius:8px;object-fit:cover;background:#16202d;flex:none;
+    display:flex;align-items:center;justify-content:center;color:#9fb2c7;font-size:18px}
+  .guide-meta {flex:1;min-width:0}
+  .guide-title {font-size:13.5px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .guide-sub {font-size:11.5px;color:var(--text-2);margin-top:2px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .guide-actions {display:flex;align-items:center;gap:6px;flex:none}
+  .btn-danger-ghost {color:#d93025;border:1px solid rgba(217,48,37,.28);background:transparent}
+  .btn-danger-ghost:hover:not(:disabled) {background:rgba(217,48,37,.08);border-color:rgba(217,48,37,.45)}
   #disc img,#disc video {display:block;width:100%;height:100%;object-fit:cover;animation:spinDisc 6s linear infinite}
   #disc::before {content:'';position:absolute;inset:0;z-index:1;border-radius:50%;pointer-events:none;
     box-shadow:inset 0 0 0 1px #0009;
@@ -1615,8 +1640,29 @@
         </section>
         <section class="studio-pad" id="vinyl-tools">
           <div class="block-head"><h3 class="block-title" data-i18n="mode_vinyl"></h3>
-            <button class="btn btn-secondary btn-compact" id="copy-player" data-i18n="copyPlayer"></button></div>
-          <div class="record-card"><div id="disc"></div><pre id="player"></pre></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-ghost btn-compact" id="btn-manage-guides" type="button" data-i18n="manageGuides">管理已传指南</button>
+              <button class="btn btn-secondary btn-compact" id="copy-player" data-i18n="copyPlayer"></button>
+            </div>
+          </div>
+          <div class="record-card">
+            <div class="vinyl-sg-hdr">
+              <span data-i18n="vinyl_sg_header">收藏的指南</span>
+              <span class="vinyl-sg-badge" data-i18n="vinyl_sg_preview_tag">Steam 主页 1:1 预览</span>
+            </div>
+            <div class="vinyl-sg-body">
+              <div id="disc"></div>
+              <div id="player">
+                <div class="vinyl-sg-title" id="player-title">♫</div>
+                <div class="vinyl-sg-author" id="player-author">创建者 - Steam</div>
+                <div class="vinyl-sg-meta">
+                  <span class="vinyl-sg-app"><span class="vinyl-sg-app-dot">S</span>Steam</span>
+                  <span id="player-ratings" data-i18n="vinyl_sg_ratings">☆☆☆☆☆ 0 个评分</span>
+                </div>
+                <div class="vinyl-sg-desc" id="player-desc"></div>
+              </div>
+            </div>
+          </div>
           <div class="studio-row">
             <select id="v-size"><option>150</option><option>240</option><option selected>300</option></select> px
             <input type="number" id="v-duration" min="1" max="15" step=".5" value="6" aria-label="Seconds"> s
@@ -2107,6 +2153,27 @@
         <button class="btn btn-primary btn-compact" type="button" id="btn-upd-apply" onclick="applyDownloadedUpdate()" data-i18n="upd_apply_btn" hidden>立即重启并应用</button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- 玻璃拟态浮层 7：已上传 Steam 指南管理与删除 -->
+<div class="overlay-scrim" id="guides-scrim" onclick="if(event.target===this) closeModal('guides-scrim')">
+  <div class="glass-modal guides-modal">
+    <div class="block-head">
+      <div>
+        <h3 class="modal-title" data-i18n="guides_title">管理已上传的 Steam 指南</h3>
+        <div class="block-hint" style="margin-top:4px;" data-i18n="guides_hint">直接通过网页版 Steam 官方接口删除冗余的黑胶 / 指南并自动取消收藏（解决 Steam 客户端偶发无法删除的问题）</div>
+      </div>
+      <button class="btn btn-secondary btn-compact" type="button" onclick="closeModal('guides-scrim')" data-i18n="qr_close">关闭</button>
+    </div>
+    <div class="guides-toolbar">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-primary btn-compact" type="button" id="btn-guides-sync" data-i18n="guides_sync">从 Steam 拉取全部</button>
+        <a class="btn btn-ghost btn-compact" href="https://steamcommunity.com/my/myworkshopfiles/?section=guides&appid=753" target="_blank" rel="noopener noreferrer" data-i18n="guides_open_web">网页版指南列表 ↗</a>
+      </div>
+      <span class="block-hint" id="guides-status"></span>
+    </div>
+    <div class="guides-list" id="guides-list"></div>
   </div>
 </div>
 
@@ -2684,6 +2751,10 @@ function renderSteamAccount() {
     popRefresh.style.display = 'inline-flex';
     popRefresh.disabled = state.steamVerifying;
 
+    popActions.appendChild(makeActionBtn(t('manageGuides'), 'btn btn-secondary', () => {
+      setAccountPopoverOpen(false);
+      if (typeof openGuidesModal === 'function') openGuidesModal();
+    }));
     popActions.appendChild(makeActionBtn(t('st_switch'), 'btn btn-secondary', () => startSteamLogin(true)));
     popActions.appendChild(makeActionBtn(t('st_logout'), 'btn btn-secondary btn-danger-soft', () => doSteamLogout()));
 
@@ -2705,6 +2776,7 @@ function renderSteamAccount() {
     rowActions.appendChild(makeActionBtn(t('st_login_btn'), 'btn btn-secondary btn-compact', () => startSteamLogin(false)));
   }
   syncSlotRowVisibility();
+  if (state.mode === 'vinyl' && typeof updateRecord === 'function') updateRecord();
 }
 
 function syncSlotRowVisibility() {
@@ -3975,6 +4047,9 @@ function renderResult(job) {
   }
   if (!job.over_limit) acts.appendChild(link);
   if (job.manifest?.mode === 'vinyl') acts.appendChild(mkBtn(t('copyPlayer'), () => copyText(job.manifest.player)));
+  if ((job.manifest?.mode === 'vinyl' || job.manifest?.mode === 'guide') && job.uploaded && typeof openGuidesModal === 'function') {
+    acts.appendChild(mkBtn(t('manageGuides'), () => openGuidesModal()));
+  }
   if (job.over_limit) byId('result-title').textContent = t((job.manifest?.mode === 'vinyl' || job.manifest?.mode === 'guide') ? 'reduce2mb' : 'reduce');
   card.classList.add('active');
   card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });

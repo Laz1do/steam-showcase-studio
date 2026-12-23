@@ -1186,6 +1186,33 @@ def _classify_error(exc: BaseException) -> Tuple[str, str]:
     return "RUNTIME_ERROR", msg
 
 
+def cmd_list_guides(args: argparse.Namespace) -> int:
+    from core.uploader import list_steam_guides
+
+    items = list_steam_guides(appid=args.appid, proxy=args.proxy, headless=True, limit=args.limit)
+    args._json_data = {"appid": args.appid, "count": len(items), "items": items}
+    if not items:
+        print("当前 Steam 账号暂无已发布指南。")
+        return 0
+    print(f"共找到 {len(items)} 条 Steam 指南 (appid={args.appid}):")
+    for it in items:
+        print(f"  - [{it['id']}] {it['title']}  ->  {it['url']}")
+    return 0
+
+
+def cmd_delete_guide(args: argparse.Namespace) -> int:
+    from core.uploader import delete_steam_guide
+
+    results = []
+    for gid in args.ids:
+        res = delete_steam_guide(guide_id=gid, appid=args.appid, proxy=args.proxy, headless=True)
+        results.append(res)
+        tag = "已不存在" if res.get("already_deleted") else "已删除 ✓"
+        print(f"  [{gid}] {tag} ({res['url']})")
+    args._json_data = {"deleted": results}
+    return 0
+
+
 def cmd_components(args: argparse.Namespace) -> int:
     from core.runtime_manager import get_all_components_status
 
@@ -1501,6 +1528,16 @@ def build_parser() -> argparse.ArgumentParser:
     ic.add_argument("component", choices=["ffmpeg", "playwright", "onnxruntime", "ai_cutout", "ai_upscale"], help="待下载组件 ID")
     ic.add_argument("--mirror", choices=["auto", "aliyun", "tsinghua", "pypi"], default="auto", help="PyPI 镜像源（默认 auto: 阿里云 -> 清华 -> 官方）")
     ic.set_defaults(func=cmd_install_component)
+
+    lg = sub.add_parser("list-guides", parents=[common], help="列出当前登录 Steam 账号在网页版已发布的指南（含黑胶展柜指南）")
+    lg.add_argument("--appid", default="753", help="Steam 指南 AppID（默认 753 = Steam 通用指南）")
+    lg.add_argument("--limit", type=int, default=30, help="最多显示条数（默认 30）")
+    lg.set_defaults(func=cmd_list_guides)
+
+    dg = sub.add_parser("delete-guide", parents=[common], help="通过网页版 Steam 官方接口彻底删除冗余指南并自动取消收藏")
+    dg.add_argument("ids", nargs="+", help="要删除的 Steam 指南 ID（filedetails/?id=<数字>）")
+    dg.add_argument("--appid", default="753", help="Steam 指南 AppID（默认 753）")
+    dg.set_defaults(func=cmd_delete_guide)
 
     return p
 

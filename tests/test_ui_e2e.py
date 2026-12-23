@@ -212,9 +212,36 @@ class TestWorkbenchUIE2E(unittest.TestCase):
                         "img.offsetHeight === img.parentElement.clientHeight"
                     ))
                     page.locator("#v-title").fill("Studio test")
+                    page.locator("#v-artist").fill("JayChou")
+                    page.locator("#v-lyrics").fill("Winter leaves")
                     page.locator("#v-size").select_option("150")
                     page.locator("#v-duration").fill("1")
+                    self.assertEqual(page.locator("#player-title").inner_text().strip(), "Studio test - JayChou")
                     self.assertIn("Studio test", page.locator("#player").inner_text())
+                    desc_txt = page.locator("#player-desc").inner_text()
+                    self.assertIn("Winter leaves", desc_txt)
+                    self.assertNotIn("Studio test", desc_txt)
+                    self.assertNotIn("JayChou", desc_txt)
+                    self.assertEqual(
+                        page.locator("#player-desc").evaluate("el => getComputedStyle(el).whiteSpace"),
+                        "normal",
+                    )
+                    # Open Guide Manager modal & verify mocked list + delete button works
+                    page.route("**/api/steam/guides*", lambda route: route.fulfill(json={
+                        "ok": True,
+                        "items": [{"id": "3456789012", "title": "Studio test - JayChou", "mode": "vinyl", "appid": "753",
+                                   "url": "https://steamcommunity.com/sharedfiles/filedetails/?id=3456789012", "thumb_url": ""}],
+                        "remote_loaded": False,
+                    }))
+                    page.route("**/api/steam/guides/delete", lambda route: route.fulfill(json={"ok": True, "deleted": True, "id": "3456789012"}))
+                    page.on("dialog", lambda d: d.accept())
+                    page.locator("#btn-manage-guides").click()
+                    page.locator("#guides-list .guide-item").wait_for(timeout=5000)
+                    page.locator("#guides-list .btn-danger-ghost").click()
+                    page.locator("#guides-list .guide-item").wait_for(state="detached", timeout=5000)
+                    page.locator("#guides-scrim button[onclick*='closeModal']").click()
+                    page.unroute("**/api/steam/guides*")
+                    page.unroute("**/api/steam/guides/delete")
                     page.locator("#btn-run").click()
                     page.locator("#result-card.active").wait_for(timeout=20000)
                     self.assertEqual(page.locator("#result-gallery img").count(), 1)
